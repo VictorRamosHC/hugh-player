@@ -296,7 +296,7 @@ fun FoldersScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = 120.dp),
+                            .padding(bottom = 168.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -340,7 +340,7 @@ fun FoldersScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 120.dp),
+                        contentPadding = PaddingValues(bottom = 168.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(items = playlists, key = { it.id }) { playlist ->
@@ -461,7 +461,7 @@ fun FoldersScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = 120.dp),
+                            .padding(bottom = 168.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -494,7 +494,7 @@ fun FoldersScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 120.dp)
+                        contentPadding = PaddingValues(bottom = 168.dp)
                     ) {
                         itemsIndexed(items = sortedFolderSongs, key = { _, song -> song.id }) { index, song ->
                             var showSongMenu by remember { mutableStateOf(false) }

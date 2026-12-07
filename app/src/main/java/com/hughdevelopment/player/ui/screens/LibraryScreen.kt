@@ -658,7 +658,7 @@ fun LibraryScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 136.dp) // Space for mini-player dock and navigation bar
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 168.dp) // Space for coupled mini-player + M3 bottom dock
                 ) {
                     itemsIndexed(
                         items = filteredSongs,

@@ -92,8 +92,8 @@ fun MiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .neoGlassCard(
-                cornerRadius = 18.dp,
-                backgroundColor = Color(0xF80B0D15),
+                cornerRadius = if (theme.isBrutalistSharp) 0.dp else theme.cardCornerRadius.coerceIn(4.dp, 20.dp),
+                backgroundColor = theme.surfaceColor.copy(alpha = 0.96f),
                 borderWidth = 1.2.dp,
                 topRimColor = SpecularGlassRimTop,
                 bottomRimColor = if (isPlaying) theme.primaryAccent else SpecularGlassRimBottom

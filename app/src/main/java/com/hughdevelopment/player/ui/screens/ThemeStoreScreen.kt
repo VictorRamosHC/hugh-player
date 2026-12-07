@@ -251,7 +251,7 @@ fun ThemeStoreScreen(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 120.dp, top = 4.dp)
+                        contentPadding = PaddingValues(bottom = 168.dp, top = 4.dp)
                     ) {
                         items(allThemes, key = { it.id.name }) { themeItem ->
                             val isCurrent = themeItem.id.name.equals(settings.activeThemeId, ignoreCase = true)
@@ -271,7 +271,7 @@ fun ThemeStoreScreen(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(bottom = 120.dp, top = 4.dp)
+                        contentPadding = PaddingValues(bottom = 168.dp, top = 4.dp)
                     ) {
                         item {
                             CustomizationWallpapersCard(

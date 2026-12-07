@@ -86,6 +86,7 @@ class MusicPlayerController(
     val equalizerCenterFrequencies: StateFlow<List<Int>> = audioEffectManager.centerFrequencies
     val equalizerBandLevelRange: StateFlow<IntRange> = audioEffectManager.bandLevelRange
     val isAudioEffectSupported: StateFlow<Boolean> = audioEffectManager.isSupported
+    val fftBands: StateFlow<List<Float>> = audioEffectManager.fftBands
 
     private var progressTrackingJob: Job? = null
     private var secondsAccumulatedForCurrentSong = 0L

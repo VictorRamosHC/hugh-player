@@ -10,6 +10,7 @@ O projeto segue estritamente o versionamento semântico (*SemVer*), sob lideran�
 
 ## 📑 Índice de Versões
 
+* [v2.1.0 — Pantheon 10 Conceptual Themes, Hardware FFT DSP & Ergonomic Dock](#v210--2026-12-07)
 * [v2.0.0 — Fastex Enterprise Hardening & Sovereign Architecture v2.0](#v200--2026-11-25)
 * [v1.9.0 — The Pantheon Theme Store & High-Speed Ingestion Edition](#v190--2026-11-23)
 * [v1.8.0 — Direct YouTube Ingestion & Media Pipeline](#v180--2026-11-20)
@@ -17,6 +18,27 @@ O projeto segue estritamente o versionamento semântico (*SemVer*), sob lideran�
 * [v1.6.0 — Sovereign Audio Cards & Real Waveform Scrubber](#v160--2026-10-31)
 * [v1.5.0 — High-Fidelity Audio DSP & Offline Intelligence](#v150--2026-10-27)
 * [v1.0.0 a v1.4.5 — Fundação, Motor de Áudio & Gamificação](#versões-anteriores-v100---v145)
+
+---
+
+## [v2.1.0] — (2026-12-07)
+### 🎨⚡ Pantheon 10 Conceptual Themes, Hardware FFT DSP & Ergonomic Dock
+
+A versão **2.1.0** eleva a personalização e a engenharia acústica do **Aether Vault**, transformando cada tema em uma identidade completa de interface, trazendo visualização de espectro real por hardware e refinando a ergonomia para uso com uma só mão.
+
+#### 🏛️ 1. 10 Temas Conceituais na Pantheon Theme Store
+* **Transmutação Completa (Não apenas cores HEX):** Doge Soberano, Win95 Vaporwave, Terra Brasilis, Monolith Null, Acid Protocol, Eldritch Cathedral, Apollo-NASA 1970, Neo-Kyoto Zero, Weyland-Yutani e Sovereign Archon.
+* **Arquitetura Polimórfica:** Cada tema altera linguagem geométrica dos cards e do `MiniPlayerBar`, papéis de parede procedurais em Canvas GPU, HUD, morfologia das barras do visualizador e persona/saudações do Hermes (incluindo diálogo e briefing por voz).
+
+#### 🎛️ 2. Visualizador Real via Hardware FFT DSP
+* **Captura Nativa ExoPlayer:** Integração da API `android.media.audiofx.Visualizer` vinculada ao `audioSessionId` ativo, convertendo FFT bruto em 28 bandas suavizadas (graves, médios e agudos).
+* **Resiliência e Permissões:** Fallback procedural suave quando `RECORD_AUDIO` não está concedida ou quando o hardware não suporta, com reconexão automática via `onResume()` após concessão da permissão.
+
+#### 🔀 3. Reorganização de Fila com Drag-and-Drop
+* **Gestos Táteis no `QueueBottomSheet`:** Arraste vertical fluido pela alça dedicada com troca responsiva no ponto médio (50%), elevação do card e feedback háptico (`LongPress` / `TextHandleMove`).
+
+#### 🧭 4. Dock Inferior M3 (Bottom Navigation)
+* **Navegação na Zona do Polegar:** `VaultBottomNavigationDock` ancorado na base da tela (Biblioteca, Pastas, Downloads, Pantheon e Ajustes), acoplado de forma fluida ao `MiniPlayerBar` com espaçamento inferior ajustado em todas as telas.
 
 ---
 

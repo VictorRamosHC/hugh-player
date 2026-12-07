@@ -31,6 +31,7 @@ fun AudioVisualizerBars(
     modifier: Modifier = Modifier,
     barCount: Int = 28,
     height: Dp = 38.dp,
+    fftMagnitudes: List<Float> = emptyList(),
     activeColor: Color = Color.Unspecified,
     secondaryColor: Color = Color.Unspecified
 ) {
@@ -58,6 +59,8 @@ fun AudioVisualizerBars(
         val barSpacing = when (theme.visualizerStyle) {
             VaultVisualizerStyle.NULL_HAIRLINE -> 6f
             VaultVisualizerStyle.WIN95_PIXEL_BLOCKS -> 3f
+            VaultVisualizerStyle.APOLLO_VU_METERS -> 3.5f
+            VaultVisualizerStyle.KATANA_SLICES -> 5f
             else -> 4f
         }
         val totalSpacing = (barCount - 1) * barSpacing
@@ -66,11 +69,19 @@ fun AudioVisualizerBars(
             else -> ((totalWidth - totalSpacing) / barCount).coerceAtLeast(3f)
         }
 
+        val hasRealFft = fftMagnitudes.isNotEmpty() && isPlaying
+
         for (i in 0 until barCount) {
             val normIndex = i.toFloat() / barCount
             val x = i * (barWidth + barSpacing)
 
-            val heightFraction = if (isPlaying) {
+            // Real Hardware FFT DSP spectrum with seamless smooth procedural fallback
+            val heightFraction = if (hasRealFft) {
+                val fftIndex = ((i.toFloat() / barCount) * (fftMagnitudes.size - 1)).toInt()
+                    .coerceIn(0, fftMagnitudes.size - 1)
+                fftMagnitudes[fftIndex].coerceIn(0.08f, 1.0f)
+            } else if (isPlaying) {
+                // Procedural harmonic waveform fallback when RECORD_AUDIO not granted
                 val wave1 = sin(phase + normIndex * 4.2f)
                 val wave2 = sin(phase * 1.8f + normIndex * 7.5f)
                 (abs(wave1 * 0.6f + wave2 * 0.4f)).coerceIn(0.12f, 1.0f)
@@ -89,14 +100,22 @@ fun AudioVisualizerBars(
 
             when (theme.visualizerStyle) {
                 VaultVisualizerStyle.DOGE_PAWS_BUBBLE -> {
-                    // Full rounded pill/capsule
+                    // Full rounded pill/capsule + cute golden paw bubble cap
                     drawRoundRect(
                         brush = brush,
                         topLeft = Offset(x, y),
                         size = Size(barWidth, barHeight),
                         cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
                     )
+                    if (isPlaying && heightFraction > 0.35f) {
+                        drawCircle(
+                            color = resolvedActiveColor,
+                            radius = (barWidth * 0.45f).coerceAtLeast(2f),
+                            center = Offset(x + barWidth / 2f, y - 3f)
+                        )
+                    }
                 }
+
                 VaultVisualizerStyle.WIN95_PIXEL_BLOCKS -> {
                     // Chunky retro stepped square blocks with 2px vertical gap
                     val blockSize = 5f
@@ -111,8 +130,9 @@ fun AudioVisualizerBars(
                         by -= (blockSize + blockGap)
                     }
                 }
+
                 VaultVisualizerStyle.ACID_GEIGER_SPIKES -> {
-                    // Sharp Geiger radioactive spike needle
+                    // Sharp Geiger radioactive spike needle with toxic gamma emitter head
                     drawLine(
                         brush = brush,
                         start = Offset(x + barWidth / 2f, canvasHeight),
@@ -125,8 +145,79 @@ fun AudioVisualizerBars(
                         center = Offset(x + barWidth / 2f, y)
                     )
                 }
+
+                VaultVisualizerStyle.APOLLO_VU_METERS -> {
+                    // Vintage NASA Saturn-V analog VU meter: segmented blocks with peak needle tick
+                    val segmentH = 4f
+                    val segmentGap = 1.5f
+                    var sy = canvasHeight - segmentH
+                    while (sy >= y) {
+                        val segmentFrac = (canvasHeight - sy) / canvasHeight
+                        val segmentColor = when {
+                            segmentFrac > 0.82f -> Color(0xFFEF4444) // Red overload peak
+                            segmentFrac > 0.55f -> resolvedActiveColor // Apollo Amber
+                            else -> resolvedSecondaryColor // Apollo VFD Green
+                        }
+                        drawRect(
+                            color = if (isPlaying) segmentColor else WireframeBorder,
+                            topLeft = Offset(x, sy),
+                            size = Size(barWidth, segmentH)
+                        )
+                        sy -= (segmentH + segmentGap)
+                    }
+                    // Peak needle indicator line
+                    if (isPlaying) {
+                        drawLine(
+                            color = Color(0xFFFFFBEB),
+                            start = Offset(x - 1f, y - 2f),
+                            end = Offset(x + barWidth + 1f, y - 2f),
+                            strokeWidth = 1.8f
+                        )
+                    }
+                }
+
+                VaultVisualizerStyle.KATANA_SLICES -> {
+                    // Cyber-samurai diagonal slanted razor blade cuts
+                    val slantOffset = 3f
+                    val slashPath = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(x + slantOffset, y)
+                        lineTo(x + barWidth + slantOffset, y)
+                        lineTo(x + barWidth, canvasHeight)
+                        lineTo(x, canvasHeight)
+                        close()
+                    }
+                    drawPath(slashPath, brush)
+                    if (isPlaying) {
+                        // Razor sharp blade edge glow
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.9f),
+                            start = Offset(x + slantOffset, y),
+                            end = Offset(x + barWidth + slantOffset, y),
+                            strokeWidth = 2f
+                        )
+                    }
+                }
+
+                VaultVisualizerStyle.ARCHON_GOLDEN_HALO -> {
+                    // Imperial columns in 24k gold with floating golden celestial halo rings
+                    drawRoundRect(
+                        brush = brush,
+                        topLeft = Offset(x, y),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = CornerRadius(2f, 2f)
+                    )
+                    if (isPlaying && heightFraction > 0.25f) {
+                        drawOval(
+                            color = resolvedActiveColor,
+                            topLeft = Offset(x - 2f, y - 5f),
+                            size = Size(barWidth + 4f, 3.5f),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4f)
+                        )
+                    }
+                }
+
                 VaultVisualizerStyle.NULL_HAIRLINE -> {
-                    // Ultra-minimal 1.5px laser hairlines
+                    // Ultra-minimal 1.5px laser hairlines in pure obsidian void
                     drawLine(
                         brush = brush,
                         start = Offset(x, canvasHeight),
@@ -134,8 +225,9 @@ fun AudioVisualizerBars(
                         strokeWidth = 1.5f
                     )
                 }
+
                 else -> {
-                    // Default / Harmonic Spectrum / Archon Golden Halo / Katana Slices
+                    // Neoclassical harmonic spectrum
                     val cornerRadius = when {
                         theme.isBrutalistSharp -> CornerRadius(1f, 1f)
                         theme.cardCornerRadius >= 16.dp -> CornerRadius(barWidth / 2f, barWidth / 2f)

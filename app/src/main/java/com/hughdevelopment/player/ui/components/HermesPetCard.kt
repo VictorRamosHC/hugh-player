@@ -188,10 +188,10 @@ fun HermesDialogueSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var userInput by remember { mutableStateOf("") }
 
-    val initialGreeting = remember {
+    val initialGreeting = remember(theme.id) {
         HermesPetEngine.HermesMessage(
-            sender = "Hermes",
-            text = HermesPetEngine.getDynamicGreeting(overview, songsCount, playlists.size)
+            sender = theme.lexicon.petName,
+            text = HermesPetEngine.getDynamicGreeting(overview, songsCount, playlists.size, theme)
         )
     }
 
@@ -295,15 +295,15 @@ fun HermesDialogueSheet(
                 ) {
                     SuggestionChip(label = "🔥 Ofensiva?") {
                         messages.add(HermesPetEngine.HermesMessage("User", "Como está minha ofensiva?"))
-                        messages.add(HermesPetEngine.respondToUserQuery("ofensiva", overview, songsCount, playlists))
+                        messages.add(HermesPetEngine.respondToUserQuery("ofensiva", overview, songsCount, playlists, theme))
                     }
                     SuggestionChip(label = "⚡ Organizar Pastas") {
                         messages.add(HermesPetEngine.HermesMessage("User", "Organizar minhas pastas"))
-                        messages.add(HermesPetEngine.respondToUserQuery("organizar pastas", overview, songsCount, playlists))
+                        messages.add(HermesPetEngine.respondToUserQuery("organizar pastas", overview, songsCount, playlists, theme))
                     }
                     SuggestionChip(label = "🎧 O que ouvir?") {
                         messages.add(HermesPetEngine.HermesMessage("User", "O que devo ouvir agora?"))
-                        messages.add(HermesPetEngine.respondToUserQuery("o que ouvir", overview, songsCount, playlists))
+                        messages.add(HermesPetEngine.respondToUserQuery("o que ouvir", overview, songsCount, playlists, theme))
                     }
                 }
 
@@ -396,7 +396,7 @@ fun HermesDialogueSheet(
                                 val text = userInput.trim()
                                 userInput = ""
                                 messages.add(HermesPetEngine.HermesMessage("User", text))
-                                messages.add(HermesPetEngine.respondToUserQuery(text, overview, songsCount, playlists))
+                                messages.add(HermesPetEngine.respondToUserQuery(text, overview, songsCount, playlists, theme))
                             }
                         },
                         modifier = Modifier

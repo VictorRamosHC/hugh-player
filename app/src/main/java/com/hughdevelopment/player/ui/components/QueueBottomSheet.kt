@@ -3,6 +3,7 @@ package com.hughdevelopment.player.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -31,18 +33,31 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.hughdevelopment.player.data.model.Song
 import com.hughdevelopment.player.ui.theme.LocalVaultTheme
 import com.hughdevelopment.player.ui.theme.MutedStone
 import com.hughdevelopment.player.ui.theme.WireframeBorder
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +73,15 @@ fun QueueBottomSheet(
 ) {
     val theme = LocalVaultTheme.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val itemHeightPx = with(density) { (56.dp + 6.dp).toPx() }
+    val currentQueueSize by rememberUpdatedState(queue.size)
+    val currentOnMoveItem by rememberUpdatedState(onMoveItem)
+
+    var draggedItemIndex by remember { mutableStateOf<Int?>(null) }
+    var draggingOffsetY by remember { mutableFloatStateOf(0f) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -220,18 +244,89 @@ fun QueueBottomSheet(
                 ) {
                     itemsIndexed(
                         items = queue,
-                        key = { index, song -> "q_${song.id}_$index" }
+                        key = { index, song ->
+                            val occurrence = queue.take(index).count { it.id == song.id }
+                            "${song.id}_$occurrence"
+                        }
                     ) { index, song ->
+                        val isBeingDragged = draggedItemIndex == index
+                        val currentIndex by rememberUpdatedState(index)
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .zIndex(if (isBeingDragged) 10f else 1f)
+                                .graphicsLayer {
+                                    translationY = if (isBeingDragged) draggingOffsetY else 0f
+                                    scaleX = if (isBeingDragged) 1.025f else 1f
+                                    scaleY = if (isBeingDragged) 1.025f else 1f
+                                    shadowElevation = if (isBeingDragged) with(density) { 8.dp.toPx() } else 0f
+                                }
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(theme.cardBackground)
-                                .border(0.8.dp, WireframeBorder.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isBeingDragged) theme.primaryAccent.copy(alpha = 0.18f) else theme.cardBackground
+                                )
+                                .border(
+                                    width = if (isBeingDragged) 1.5.dp else 0.8.dp,
+                                    color = if (isBeingDragged) theme.primaryAccent else WireframeBorder.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
                                 .clickable { onSongSelected(song) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Tactile Drag Handle for smooth vertical reordering with haptic feedback
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .pointerInput(Unit) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                draggedItemIndex = currentIndex
+                                                draggingOffsetY = 0f
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDragEnd = {
+                                                draggedItemIndex = null
+                                                draggingOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggedItemIndex = null
+                                                draggingOffsetY = 0f
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                val maxIndex = (currentQueueSize - 1).coerceAtLeast(0)
+                                                val currentDragged = draggedItemIndex ?: return@detectVerticalDragGestures
+                                                val minOffset = if (currentDragged == 0) 0f else -itemHeightPx * 1.5f
+                                                val maxOffset = if (currentDragged >= maxIndex) 0f else itemHeightPx * 1.5f
+                                                draggingOffsetY = (draggingOffsetY + dragAmount).coerceIn(minOffset, maxOffset)
+
+                                                val deltaIndex = (draggingOffsetY / itemHeightPx).roundToInt()
+                                                if (deltaIndex != 0) {
+                                                    val targetIndex = (currentDragged + deltaIndex).coerceIn(0, maxIndex)
+                                                    if (targetIndex != currentDragged) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        currentOnMoveItem(currentDragged, targetIndex)
+                                                        draggedItemIndex = targetIndex
+                                                        draggingOffsetY -= (targetIndex - currentDragged) * itemHeightPx
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DragHandle,
+                                    contentDescription = "Arrastar para reordenar",
+                                    tint = if (isBeingDragged) theme.primaryAccent else MutedStone.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(4.dp))
+
                             ArtworkImage(
                                 artworkUri = song.albumArtUri,
                                 modifier = Modifier.size(36.dp),
@@ -244,7 +339,7 @@ fun QueueBottomSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = song.title,
-                                    color = theme.textPrimary,
+                                    color = if (isBeingDragged) theme.primaryAccent else theme.textPrimary,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     fontFamily = FontFamily.Monospace,
@@ -261,40 +356,49 @@ fun QueueBottomSheet(
                                 )
                             }
 
-                            // Reorder Up
+                            // Accessible Reorder Up
                             if (index > 0) {
                                 IconButton(
-                                    onClick = { onMoveItem(index, index - 1) },
-                                    modifier = Modifier.size(28.dp)
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onMoveItem(index, index - 1)
+                                    },
+                                    modifier = Modifier.size(26.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.KeyboardArrowUp,
                                         contentDescription = "Mover para cima",
                                         tint = theme.primaryAccent,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             }
 
-                            // Reorder Down
+                            // Accessible Reorder Down
                             if (index < queue.size - 1) {
                                 IconButton(
-                                    onClick = { onMoveItem(index, index + 1) },
-                                    modifier = Modifier.size(28.dp)
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onMoveItem(index, index + 1)
+                                    },
+                                    modifier = Modifier.size(26.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.KeyboardArrowDown,
                                         contentDescription = "Mover para baixo",
                                         tint = theme.primaryAccent,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             }
 
                             // Remove from queue
                             IconButton(
-                                onClick = { onRemoveItem(index) },
-                                modifier = Modifier.size(28.dp)
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onRemoveItem(index)
+                                },
+                                modifier = Modifier.size(26.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,

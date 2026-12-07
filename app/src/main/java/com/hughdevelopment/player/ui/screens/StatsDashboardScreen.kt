@@ -159,7 +159,7 @@ fun StatsDashboardScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 36.dp),
+                contentPadding = PaddingValues(bottom = 168.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // 1. DUOLINGO-STYLE STREAK BANNER

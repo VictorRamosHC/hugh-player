@@ -513,7 +513,7 @@ fun DownloadsScreen(
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 120.dp, top = 4.dp)
+                            contentPadding = PaddingValues(bottom = 168.dp, top = 4.dp)
                         ) {
                             items(inProgressDownloads, key = { it.videoId }) { entity ->
                                 val liveState = liveStates[entity.videoId]
@@ -538,7 +538,7 @@ fun DownloadsScreen(
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 120.dp, top = 4.dp)
+                            contentPadding = PaddingValues(bottom = 168.dp, top = 4.dp)
                         ) {
                             items(completedDownloads, key = { it.videoId }) { entity ->
                                 DownloadCompletedCard(
@@ -936,7 +936,7 @@ fun EmptyDownloadView(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = 120.dp),
+            .padding(bottom = 168.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(

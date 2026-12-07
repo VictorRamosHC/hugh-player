@@ -1,13 +1,18 @@
 package com.hughdevelopment.player.audio
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.Visualizer
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.hughdevelopment.player.data.settings.EqualizerPreset
 import com.hughdevelopment.player.data.settings.SettingsManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.hypot
 
 /**
  * Manages native Android hardware audio effects (Equalizer and BassBoost)
@@ -27,6 +32,7 @@ class AudioEffectManager private constructor(context: Context) {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var visualizer: Visualizer? = null
     private var activeSessionId: Int = 0
 
     // Reactive StateFlows
@@ -50,6 +56,12 @@ class AudioEffectManager private constructor(context: Context) {
 
     private val _isSupported = MutableStateFlow(true)
     val isSupported = _isSupported.asStateFlow()
+
+    // Real Hardware FFT DSP Spectrum Data Flow
+    private val _fftBands = MutableStateFlow<List<Float>>(emptyList())
+    val fftBands = _fftBands.asStateFlow()
+
+    private val smoothedFftBands = FloatArray(NUM_FFT_BANDS) { 0f }
 
     init {
         // Initialize state from persisted settings
@@ -135,6 +147,73 @@ class AudioEffectManager private constructor(context: Context) {
             _isSupported.value = false
             releaseEffects()
         }
+
+        // Bind native FFT Visualizer independently so it works even if Equalizer/BassBoost are unsupported
+        attachVisualizer(audioSessionId)
+    }
+
+    /**
+     * Re-attempts attaching the hardware FFT Visualizer to the active session
+     * (e.g. immediately after RECORD_AUDIO runtime permission is granted).
+     */
+    @Synchronized
+    fun refreshVisualizer() {
+        if (activeSessionId > 0 && visualizer == null) {
+            attachVisualizer(activeSessionId)
+        }
+    }
+
+    /**
+     * Attaches the native android.media.audiofx.Visualizer to capture real hardware FFT data.
+     * Gracefully falls back when RECORD_AUDIO permission is not granted or hardware is unsupported.
+     */
+    private fun attachVisualizer(audioSessionId: Int) {
+        if (audioSessionId <= 0) return
+
+        val hasPermission = try {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } catch (e: Throwable) {
+            false
+        }
+
+        if (!hasPermission) {
+            Log.d(TAG, "RECORD_AUDIO permission not granted; Visualizer will use smooth procedural fallback")
+            _fftBands.value = emptyList()
+            return
+        }
+
+        try {
+            val vis = Visualizer(audioSessionId)
+            val range = Visualizer.getCaptureSizeRange()
+            val captureSize = if (range != null && range.size >= 2) {
+                256.coerceIn(range[0], range[1])
+            } else {
+                128
+            }
+            vis.captureSize = captureSize
+            vis.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {}
+                override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
+                    processFftData(fft)
+                }
+            }, Visualizer.getMaxCaptureRate() / 2, false, true)
+            vis.enabled = true
+            visualizer = vis
+            Log.i(TAG, "Native Hardware FFT Visualizer bound to session $audioSessionId (captureSize=$captureSize)")
+        } catch (e: Throwable) {
+            Log.w(TAG, "Hardware Visualizer initialization error, smooth procedural fallback active", e)
+            visualizer = null
+            _fftBands.value = emptyList()
+        }
+    }
+
+    /**
+     * Transforms raw native Android FFT byte output into 28 smoothed frequency bands
+     * categorized across Bass/Graves (~20-250Hz), Mids/Médios (~250-4000Hz), and Treble/Agudos (~4000-16000Hz).
+     */
+    private fun processFftData(fft: ByteArray?) {
+        val result = computeFftBands(fft, smoothedFftBands)
+        _fftBands.value = result
     }
 
     /**
@@ -318,6 +397,16 @@ class AudioEffectManager private constructor(context: Context) {
         } finally {
             bassBoost = null
         }
+
+        try {
+            visualizer?.enabled = false
+            visualizer?.release()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Error releasing visualizer", e)
+        } finally {
+            visualizer = null
+            _fftBands.value = emptyList()
+        }
     }
 
     /**
@@ -334,6 +423,62 @@ class AudioEffectManager private constructor(context: Context) {
 
         const val DEFAULT_MIN_MB = -1500
         const val DEFAULT_MAX_MB = 1500
+        const val NUM_FFT_BANDS = 28
+
+        /**
+         * Pure DSP helper converting raw Android Visualizer FFT bytes into 28 perceptually weighted
+         * frequency bands in [0f, 1f] (Bass -> Mids -> Treble), with optional attack/decay smoothing.
+         */
+        fun computeFftBands(fft: ByteArray?, smoothedState: FloatArray? = null): List<Float> {
+            if (fft == null || fft.isEmpty()) return emptyList()
+
+            val n = fft.size
+            val halfN = n / 2
+            if (halfN <= 0) return emptyList()
+
+            val magnitudes = FloatArray(halfN)
+            magnitudes[0] = Math.abs(fft[0].toInt()).toFloat()
+            if (halfN > 1) {
+                magnitudes[halfN - 1] = Math.abs(fft[1].toInt()).toFloat()
+            }
+            for (k in 1 until halfN - 1) {
+                val r = fft[2 * k].toFloat()
+                val im = fft[2 * k + 1].toFloat()
+                magnitudes[k] = hypot(r, im)
+            }
+
+            val bandMagnitudes = FloatArray(NUM_FFT_BANDS)
+            for (i in 0 until NUM_FFT_BANDS) {
+                val startRatio = Math.pow(i.toDouble() / NUM_FFT_BANDS, 1.8)
+                val endRatio = Math.pow((i + 1).toDouble() / NUM_FFT_BANDS, 1.8)
+                val startBin = (startRatio * (halfN - 1)).toInt().coerceIn(0, halfN - 1)
+                val endBin = (endRatio * (halfN - 1)).toInt().coerceIn(startBin, halfN - 1)
+
+                var sum = 0f
+                var count = 0
+                for (b in startBin..endBin) {
+                    sum += magnitudes[b]
+                    count++
+                }
+                val avg = if (count > 0) sum / count else magnitudes[startBin]
+                val freqWeight = 1.0f + (i.toFloat() / NUM_FFT_BANDS) * 0.85f
+                bandMagnitudes[i] = ((avg * freqWeight) / 55f).coerceIn(0f, 1f)
+            }
+
+            if (smoothedState != null && smoothedState.size == NUM_FFT_BANDS) {
+                for (i in 0 until NUM_FFT_BANDS) {
+                    val target = bandMagnitudes[i]
+                    smoothedState[i] = if (target > smoothedState[i]) {
+                        target * 0.70f + smoothedState[i] * 0.30f
+                    } else {
+                        smoothedState[i] * 0.82f + target * 0.18f
+                    }
+                }
+                return smoothedState.toList()
+            }
+
+            return bandMagnitudes.toList()
+        }
 
         // Standard 5-band approximate center frequencies in Hz
         val DEFAULT_CENTER_FREQS = listOf(60, 230, 910, 3600, 14000)

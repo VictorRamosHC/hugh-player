@@ -140,6 +140,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val equalizerCenterFrequencies: StateFlow<List<Int>> = playerController.equalizerCenterFrequencies
     val equalizerBandLevelRange: StateFlow<IntRange> = playerController.equalizerBandLevelRange
     val isAudioEffectSupported: StateFlow<Boolean> = playerController.isAudioEffectSupported
+    val fftBands: StateFlow<List<Float>> = playerController.fftBands
 
     private val _isExpandedPlayerOpen = MutableStateFlow(false)
     val isExpandedPlayerOpen = _isExpandedPlayerOpen.asStateFlow()
@@ -408,12 +409,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun speakHermesDailyBriefing() {
         val ov = listeningOverview.value
         val set = settings.value
+        val activeTheme = com.hughdevelopment.player.ui.theme.VaultThemes.fromId(set.activeThemeId)
         val formattedTime = formatListeningTime(ov.totalSecondsListened, set.timeDisplayFormat)
         HermesVoiceManager.getInstance().speakDailyBriefing(
             formattedTime = formattedTime,
             streakDays = ov.streakInfo.currentStreak,
             rankTitle = ov.rankTier.title,
-            totalTracks = ov.uniqueTracksListened
+            totalTracks = ov.uniqueTracksListened,
+            themeGreetingPhrase = activeTheme.lexicon.greetingPhrase
         )
     }
 

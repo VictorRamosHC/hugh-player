@@ -125,7 +125,8 @@ fun ExpandedPlayerSheet(
     onAddToPlaylist: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
     onOpenEqualizer: () -> Unit = {},
-    waveformPoints: List<Float> = emptyList()
+    waveformPoints: List<Float> = emptyList(),
+    fftMagnitudes: List<Float> = emptyList()
 ) {
     val theme = LocalVaultTheme.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -535,9 +536,10 @@ fun ExpandedPlayerSheet(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Real-time Procedural Audio Visualizer Spectrum Bars (Theme-Adaptive)
+                // Real-time Procedural Audio Visualizer Spectrum Bars (Theme-Adaptive & Hardware FFT DSP)
                 AudioVisualizerBars(
                     isPlaying = isPlaying,
+                    fftMagnitudes = fftMagnitudes,
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .padding(horizontal = 8.dp),

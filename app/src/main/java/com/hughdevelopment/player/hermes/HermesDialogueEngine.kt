@@ -28,15 +28,20 @@ object HermesDialogueEngine {
     )
 
     /**
-     * Synthesizes a structured spoken briefing paragraph.
+     * Synthesizes a structured spoken briefing paragraph, dynamically incorporating theme persona greeting.
      */
     fun buildDailyBriefing(
         formattedTime: String,
         streakDays: Int,
         rankTitle: String,
-        totalTracks: Int
+        totalTracks: Int,
+        themeGreetingPhrase: String? = null
     ): String {
-        val intro = greetingIntros[Random.nextInt(greetingIntros.size)]
+        val intro = if (!themeGreetingPhrase.isNullOrBlank()) {
+            themeGreetingPhrase
+        } else {
+            greetingIntros[Random.nextInt(greetingIntros.size)]
+        }
         val timePhrase = "Você já acumulou $formattedTime de audição soberana."
         val streakPhrase = when {
             streakDays <= 0 -> "Sua ofensiva de hoje ainda aguarda validação. Ouça mais alguns minutos para garantir o selo diário."

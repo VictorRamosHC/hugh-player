@@ -16,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +40,7 @@ import com.hughdevelopment.player.ui.components.HiddenSongsBottomSheet
 import com.hughdevelopment.player.ui.components.MiniPlayerBar
 import com.hughdevelopment.player.ui.components.QueueBottomSheet
 import com.hughdevelopment.player.ui.components.SplashScreenView
+import com.hughdevelopment.player.ui.components.VaultBottomNavigationDock
 import com.hughdevelopment.player.ui.screens.DownloadsScreen
 import com.hughdevelopment.player.ui.screens.FoldersScreen
 import com.hughdevelopment.player.ui.screens.LibraryScreen
@@ -69,6 +71,10 @@ class MainActivity : ComponentActivity() {
 
         if (audioGranted) {
             viewModel.loadLocalMusic()
+        }
+
+        if (permissions[Manifest.permission.RECORD_AUDIO] == true) {
+            com.hughdevelopment.player.audio.AudioEffectManager.getInstance(this).refreshVisualizer()
         }
     }
 
@@ -122,6 +128,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            com.hughdevelopment.player.audio.AudioEffectManager.getInstance(this).refreshVisualizer()
+        }
+    }
+
     private fun checkAndRequestPermissions() {
         val permissionsToRequest = mutableListOf<String>()
 
@@ -142,6 +157,13 @@ class MainActivity : ComponentActivity() {
             ) {
                 permissionsToRequest.add(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
+        }
+
+        // Hardware FFT DSP Visualizer Permission (Smooth fallback if denied)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionsToRequest.add(Manifest.permission.RECORD_AUDIO)
         }
 
         if (permissionsToRequest.isNotEmpty()) {
@@ -178,6 +200,7 @@ fun MainScreen(
     val queue by viewModel.queue.collectAsState()
     val hiddenSongs by viewModel.hiddenSongs.collectAsState()
     val waveformPoints by viewModel.currentWaveformPoints.collectAsState()
+    val fftBands by viewModel.fftBands.collectAsState()
 
     // DSP Equalizer States
     val eqEnabled by viewModel.equalizerEnabled.collectAsState()
@@ -388,36 +411,52 @@ fun MainScreen(
             }
         }
 
-        // Anchored Spotify-like Mini Player
-        if (currentSong != null) {
-            // Atmospheric Obsidian Gradient Scrim behind the MiniPlayer to prevent list ghosting
+        // Ergonomically Anchored Bottom Thumb Zone: Fluidly Coupled MiniPlayer + M3 Navigation Dock
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+        ) {
+            // Atmospheric Obsidian Gradient Scrim behind the Dock & MiniPlayer to eliminate list ghosting
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(115.dp)
+                    .height(if (currentSong != null) 175.dp else 100.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         androidx.compose.ui.graphics.Brush.verticalGradient(
                             colors = listOf(
                                 androidx.compose.ui.graphics.Color.Transparent,
-                                androidx.compose.ui.graphics.Color(0xCC07070B),
-                                androidx.compose.ui.graphics.Color(0xFF07070B)
+                                currentTheme.backgroundColor.copy(alpha = 0.85f),
+                                currentTheme.backgroundColor
                             )
                         )
                     )
             )
 
-            MiniPlayerBar(
-                currentSong = currentSong!!,
-                isPlaying = isPlaying,
-                progress = progress,
-                onBarClick = { viewModel.setExpandedPlayerOpen(true) },
-                onTogglePlayPause = { viewModel.togglePlayPause() },
-                onSkipNext = { viewModel.skipNext() },
-                onSkipPrevious = { viewModel.skipPrevious() },
-                onToggleFavorite = { viewModel.toggleFavorite(currentSong!!) },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+            ) {
+                if (currentSong != null) {
+                    MiniPlayerBar(
+                        currentSong = currentSong!!,
+                        isPlaying = isPlaying,
+                        progress = progress,
+                        onBarClick = { viewModel.setExpandedPlayerOpen(true) },
+                        onTogglePlayPause = { viewModel.togglePlayPause() },
+                        onSkipNext = { viewModel.skipNext() },
+                        onSkipPrevious = { viewModel.skipPrevious() },
+                        onToggleFavorite = { viewModel.toggleFavorite(currentSong!!) }
+                    )
+                }
+
+                VaultBottomNavigationDock(
+                    currentScreen = currentScreen,
+                    onNavigate = { targetScreen -> viewModel.navigateTo(targetScreen) }
+                )
+            }
         }
 
         // Fullscreen Expanded Player Sheet with Visualizer, Scrubber & Cybernetic Controls
@@ -445,7 +484,8 @@ fun MainScreen(
                 },
                 onOpenQueue = { showQueueSheet = true },
                 onOpenEqualizer = { showEqualizerSheet = true },
-                waveformPoints = waveformPoints
+                waveformPoints = waveformPoints,
+                fftMagnitudes = fftBands
             )
         }
 

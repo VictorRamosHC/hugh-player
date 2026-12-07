@@ -121,13 +121,15 @@ class HermesVoiceManager(
         formattedTime: String,
         streakDays: Int,
         rankTitle: String,
-        totalTracks: Int
+        totalTracks: Int,
+        themeGreetingPhrase: String? = null
     ) {
         val dialogue = HermesDialogueEngine.buildDailyBriefing(
             formattedTime = formattedTime,
             streakDays = streakDays,
             rankTitle = rankTitle,
-            totalTracks = totalTracks
+            totalTracks = totalTracks,
+            themeGreetingPhrase = themeGreetingPhrase
         )
         speak(dialogue, "hermes_briefing_${System.currentTimeMillis()}")
     }

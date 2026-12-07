@@ -1,7 +1,7 @@
 # AETHER VAULT // Sovereign Offline Audio 🏛️⚡
 > **Desenvolvido por Hugh Development**  
 > *Fundadores: Victor "Hugh" Ramos (Fundador, CEO & Maestro de Produto) & Atom (Co-fundador & Co-CEO Técnico)*  
-> **Versão Atual:** v2.0.0 (Build 15) — *Fastex Enterprise Hardening & Sovereign Architecture v2.0*  
+> **Versão Atual:** v2.1.0 (Build 16) — *Pantheon 10 Conceptual Themes, Hardware FFT DSP & Ergonomic Dock*  
 > **Identidade Oficial:** *AETHER VAULT // Sovereign Offline Audio*  
 > **Design System:** *Aether Cybersigilism Design System (ACDS v2.5)*
 
