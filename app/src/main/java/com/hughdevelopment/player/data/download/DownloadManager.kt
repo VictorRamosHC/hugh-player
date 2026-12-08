@@ -73,25 +73,67 @@ class DownloadManager private constructor(
      */
     fun enqueueDownload(url: String, targetPlaylistId: Long? = null, onStarted: ((String) -> Unit)? = null, onError: ((String) -> Unit)? = null) {
         val extractedId = YouTubeExtractorHelper.extractVideoId(url)
-        if (extractedId != null) {
-            if (activeJobs[extractedId]?.isActive == true || !enqueuingVideoIds.add(extractedId)) {
-                return
-            }
+        if (extractedId == null) {
+            onError?.invoke("Link do YouTube inválido: $url")
+            return
+        }
+        if (activeJobs[extractedId]?.isActive == true || !enqueuingVideoIds.add(extractedId)) {
+            onError?.invoke("Este download já está em andamento.")
+            return
         }
 
         scope.launch {
             try {
                 val videoId = extractedId
-                    ?: throw IllegalArgumentException("Link do YouTube inválido: $url")
+                val cleanUrl = "https://www.youtube.com/watch?v=$videoId"
+
+                // Registra imediatamente no banco e liveStates para feedback visual instantâneo
+                val placeholderEntity = DownloadEntity(
+                    videoId = videoId,
+                    title = "Conectando ao YouTube...",
+                    artist = "Extraindo metadados ($videoId)",
+                    durationSeconds = 0L,
+                    streamUrl = "",
+                    originalUrl = cleanUrl,
+                    thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                    targetPlaylistId = targetPlaylistId,
+                    format = "m4a",
+                    itag = 140,
+                    bytesDownloaded = 0L,
+                    totalBytes = 0L,
+                    status = DownloadEntity.STATUS_PENDING,
+                    errorMessage = null
+                )
+                downloadDao.insertDownload(placeholderEntity)
+                updateLiveState(
+                    DownloadLiveState(
+                        videoId = videoId,
+                        title = placeholderEntity.title,
+                        artist = placeholderEntity.artist,
+                        bytesDownloaded = 0L,
+                        totalBytes = 0L,
+                        progressPercent = 0,
+                        speedBytesPerSec = 0L,
+                        speedFormatted = "EXTRAINDO...",
+                        etaFormatted = "--:--",
+                        status = DownloadEntity.STATUS_PENDING
+                    )
+                )
 
                 withContext(Dispatchers.Main) {
                     onStarted?.invoke(videoId)
                 }
 
-                // 1. Extração rápida de metadados
-                val audioInfo = YouTubeExtractorHelper.extractAudio(url)
+                // 1. Extração rápida de metadados e URL de áudio
+                val audioInfo = YouTubeExtractorHelper.extractAudio(cleanUrl)
 
-                // 2. Registra no banco de dados como PENDING
+                // Se foi cancelado enquanto extraía, aborta antes de iniciar o download
+                if (downloadDao.getDownload(videoId)?.status == DownloadEntity.STATUS_CANCELLED) {
+                    removeLiveState(videoId)
+                    return@launch
+                }
+
+                // 2. Atualiza no banco de dados com metadados reais
                 val entity = DownloadEntity(
                     videoId = audioInfo.videoId,
                     title = audioInfo.title,
@@ -105,21 +147,120 @@ class DownloadManager private constructor(
                     itag = audioInfo.itag,
                     bytesDownloaded = 0L,
                     totalBytes = 0L,
-                    status = DownloadEntity.STATUS_PENDING
+                    status = DownloadEntity.STATUS_PENDING,
+                    errorMessage = null
                 )
                 downloadDao.insertDownload(entity)
 
                 // 3. Dispara o download de alta velocidade
                 startDownloadJob(entity)
 
+            } catch (e: CancellationException) {
+                downloadDao.updateStatus(extractedId, DownloadEntity.STATUS_CANCELLED)
+                removeLiveState(extractedId)
             } catch (e: Exception) {
+                val errorMsg = e.message ?: "Falha ao processar link"
+                val failedEntity = DownloadEntity(
+                    videoId = extractedId,
+                    title = "Falha na extração ($extractedId)",
+                    artist = "YouTube",
+                    durationSeconds = 0L,
+                    streamUrl = "",
+                    originalUrl = "https://www.youtube.com/watch?v=$extractedId",
+                    thumbnailUrl = "https://i.ytimg.com/vi/$extractedId/hqdefault.jpg",
+                    targetPlaylistId = targetPlaylistId,
+                    format = "m4a",
+                    itag = 140,
+                    bytesDownloaded = 0L,
+                    totalBytes = 0L,
+                    status = DownloadEntity.STATUS_FAILED,
+                    errorMessage = errorMsg
+                )
+                downloadDao.insertDownload(failedEntity)
+                updateLiveState(
+                    DownloadLiveState(
+                        videoId = extractedId,
+                        title = failedEntity.title,
+                        artist = failedEntity.artist,
+                        bytesDownloaded = 0L,
+                        totalBytes = 0L,
+                        progressPercent = 0,
+                        speedBytesPerSec = 0L,
+                        speedFormatted = "FALHOU",
+                        etaFormatted = "--:--",
+                        status = DownloadEntity.STATUS_FAILED,
+                        errorMessage = errorMsg
+                    )
+                )
                 withContext(Dispatchers.Main) {
-                    onError?.invoke(e.message ?: "Falha ao processar link")
+                    onError?.invoke(errorMsg)
                 }
             } finally {
-                if (extractedId != null) {
-                    enqueuingVideoIds.remove(extractedId)
+                enqueuingVideoIds.remove(extractedId)
+            }
+        }
+    }
+
+    /**
+     * Inicia o download diretamente a partir de metadados já extraídos (evita extração duplicada).
+     */
+    fun enqueueExtracted(
+        audioInfo: ExtractedAudioInfo,
+        targetPlaylistId: Long? = null,
+        onStarted: ((String) -> Unit)? = null,
+        onError: ((String) -> Unit)? = null
+    ) {
+        val videoId = audioInfo.videoId
+        if (activeJobs[videoId]?.isActive == true || !enqueuingVideoIds.add(videoId)) {
+            onError?.invoke("Este download já está em andamento.")
+            return
+        }
+
+        scope.launch {
+            try {
+                val entity = DownloadEntity(
+                    videoId = audioInfo.videoId,
+                    title = audioInfo.title,
+                    artist = audioInfo.artist,
+                    durationSeconds = audioInfo.durationSeconds,
+                    streamUrl = audioInfo.streamUrl,
+                    originalUrl = audioInfo.originalUrl,
+                    thumbnailUrl = audioInfo.thumbnailUrl,
+                    targetPlaylistId = targetPlaylistId,
+                    format = audioInfo.format,
+                    itag = audioInfo.itag,
+                    bytesDownloaded = 0L,
+                    totalBytes = 0L,
+                    status = DownloadEntity.STATUS_PENDING,
+                    errorMessage = null
+                )
+                downloadDao.insertDownload(entity)
+                updateLiveState(
+                    DownloadLiveState(
+                        videoId = videoId,
+                        title = entity.title,
+                        artist = entity.artist,
+                        bytesDownloaded = 0L,
+                        totalBytes = 0L,
+                        progressPercent = 0,
+                        speedBytesPerSec = 0L,
+                        speedFormatted = "CONECTANDO...",
+                        etaFormatted = "--:--",
+                        status = DownloadEntity.STATUS_PENDING
+                    )
+                )
+                withContext(Dispatchers.Main) {
+                    onStarted?.invoke(videoId)
                 }
+                startDownloadJob(entity)
+            } catch (e: Exception) {
+                val errorMsg = e.message ?: "Falha ao iniciar download"
+                downloadDao.updateStatus(videoId, DownloadEntity.STATUS_FAILED, errorMsg)
+                withContext(Dispatchers.Main) {
+                    onError?.invoke(errorMsg)
+                }
+            } finally {
+                enqueuingVideoIds.remove(videoId)
             }
         }
     }
@@ -136,6 +277,7 @@ class DownloadManager private constructor(
             var lastSpeedCheckTime = System.currentTimeMillis()
             var bytesAtLastSpeedCheck = 0L
             var currentSpeedBps = 0L
+            var tempFile: File? = null
 
             try {
                 downloadDao.updateStatus(entity.videoId, DownloadEntity.STATUS_DOWNLOADING)
@@ -149,16 +291,19 @@ class DownloadManager private constructor(
                     "$sanitizedArtist - $sanitizedTitle"
                 } else sanitizedTitle
 
-                val tempFile = File(targetFolder, ".tmp_${entity.videoId}.${entity.format}")
+                val activeTempFile = File(targetFolder, ".tmp_${entity.videoId}.${entity.format}")
+                tempFile = activeTempFile
                 val finalFile = File(targetFolder, "$baseFileName.${entity.format}")
 
                 // Requisição OkHttp otimizada para download rápido de áudio
+                val streamUserAgent = when {
+                    entity.streamUrl.contains("c=IOS", ignoreCase = true) -> InnerTubeAudioExtractor.IOS_USER_AGENT
+                    entity.streamUrl.contains("c=ANDROID", ignoreCase = true) -> InnerTubeAudioExtractor.ANDROID_USER_AGENT
+                    else -> HughDownloader.DEFAULT_USER_AGENT
+                }
                 val request = Request.Builder()
                     .url(entity.streamUrl)
-                    .header(
-                        "User-Agent",
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                    )
+                    .header("User-Agent", streamUserAgent)
                     .header("Accept", "*/*")
                     .header("Accept-Encoding", "identity") // Áudio já é compactado
                     .header("Connection", "keep-alive")
@@ -179,7 +324,7 @@ class DownloadManager private constructor(
                     val buffer = ByteArray(bufferSize)
 
                     body.byteStream().use { inputStream: InputStream ->
-                        BufferedOutputStream(FileOutputStream(tempFile), bufferSize).use { outputStream ->
+                        BufferedOutputStream(FileOutputStream(activeTempFile), bufferSize).use { outputStream ->
                             var readBytes: Int
                             while (inputStream.read(buffer).also { readBytes = it } != -1) {
                                 outputStream.write(buffer, 0, readBytes)
@@ -247,7 +392,7 @@ class DownloadManager private constructor(
                         put(MediaStore.Audio.Media.IS_MUSIC, 1)
                         put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
                         put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
-                        put(MediaStore.Audio.Media.SIZE, tempFile.length())
+                        put(MediaStore.Audio.Media.SIZE, activeTempFile.length())
                         put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/AetherVault")
                         put(MediaStore.Audio.Media.IS_PENDING, 1)
                         if (entity.durationSeconds > 0) {
@@ -257,19 +402,19 @@ class DownloadManager private constructor(
                     insertedUri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                     if (insertedUri != null) {
                         context.contentResolver.openOutputStream(insertedUri)?.use { out ->
-                            tempFile.inputStream().use { input -> input.copyTo(out) }
+                            activeTempFile.inputStream().use { input -> input.copyTo(out) }
                         }
                         val doneValues = ContentValues().apply {
                             put(MediaStore.Audio.Media.IS_PENDING, 0)
                         }
                         context.contentResolver.update(insertedUri, doneValues, null, null)
-                        tempFile.delete()
+                        activeTempFile.delete()
                     }
                 }
 
                 if (insertedUri == null) {
                     if (finalFile.exists()) finalFile.delete()
-                    tempFile.renameTo(finalFile)
+                    activeTempFile.renameTo(finalFile)
                     try {
                         val values = ContentValues().apply {
                             put(MediaStore.Audio.Media.TITLE, entity.title)
@@ -351,9 +496,11 @@ class DownloadManager private constructor(
                 }
 
             } catch (e: CancellationException) {
+                runCatching { tempFile?.delete() }
                 downloadDao.updateStatus(entity.videoId, DownloadEntity.STATUS_CANCELLED)
                 removeLiveState(entity.videoId)
             } catch (e: Exception) {
+                runCatching { tempFile?.delete() }
                 val errorMsg = e.message ?: "Erro desconhecido durante o download"
                 downloadDao.updateStatus(entity.videoId, DownloadEntity.STATUS_FAILED, errorMsg)
                 updateLiveState(

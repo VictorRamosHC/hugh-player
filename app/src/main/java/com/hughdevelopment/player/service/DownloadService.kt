@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.hughdevelopment.player.HughPlayerApplication
 import com.hughdevelopment.player.MainActivity
 import com.hughdevelopment.player.R
+import com.hughdevelopment.player.data.db.DownloadEntity
 import com.hughdevelopment.player.data.download.DownloadLiveState
 import com.hughdevelopment.player.data.download.DownloadManager
 import kotlinx.coroutines.CoroutineScope
@@ -40,11 +41,18 @@ class DownloadService : Service() {
         // Observa os estados dos downloads para atualizar a notificação em tempo real
         observeJob = serviceScope.launch {
             downloadManager.liveStates.collect { states ->
-                val activeDownloads = states.values.filter { it.status == "DOWNLOADING" }
-                if (activeDownloads.isNotEmpty()) {
+                val inProgress = states.values.filter {
+                    it.status == DownloadEntity.STATUS_DOWNLOADING || it.status == DownloadEntity.STATUS_PENDING
+                }
+                if (inProgress.isNotEmpty()) {
                     hasObservedActiveDownload = true
-                    val current = activeDownloads.first()
-                    val notification = buildDownloadNotification(current)
+                    val current = inProgress.firstOrNull { it.status == DownloadEntity.STATUS_DOWNLOADING }
+                        ?: inProgress.first()
+                    val notification = if (current.status == DownloadEntity.STATUS_DOWNLOADING) {
+                        buildDownloadNotification(current)
+                    } else {
+                        buildInitialNotification(current.title)
+                    }
                     startForeground(NOTIFICATION_ID, notification)
                 } else if (hasObservedActiveDownload) {
                     hasObservedActiveDownload = false
@@ -68,13 +76,30 @@ class DownloadService : Service() {
                     downloadManager.enqueueDownload(
                         url = url,
                         onError = {
-                            if (downloadManager.liveStates.value.values.none { it.status == "DOWNLOADING" }) {
+                            if (downloadManager.liveStates.value.values.none {
+                                    it.status == DownloadEntity.STATUS_DOWNLOADING || it.status == DownloadEntity.STATUS_PENDING
+                                }
+                            ) {
                                 stopForeground(STOP_FOREGROUND_REMOVE)
                                 stopSelf()
                             }
                         }
                     )
-                } else if (downloadManager.liveStates.value.values.none { it.status == "DOWNLOADING" }) {
+                } else if (downloadManager.liveStates.value.values.none {
+                        it.status == DownloadEntity.STATUS_DOWNLOADING || it.status == DownloadEntity.STATUS_PENDING
+                    }
+                ) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+            ACTION_ATTACH -> {
+                val initialNotification = buildInitialNotification()
+                startForeground(NOTIFICATION_ID, initialNotification)
+                if (downloadManager.liveStates.value.values.none {
+                        it.status == DownloadEntity.STATUS_DOWNLOADING || it.status == DownloadEntity.STATUS_PENDING
+                    }
+                ) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -103,7 +128,7 @@ class DownloadService : Service() {
         }
     }
 
-    private fun buildInitialNotification(): Notification {
+    private fun buildInitialNotification(subtitle: String = "Conectando aos fluxos do YouTube..."): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -114,7 +139,7 @@ class DownloadService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AETHER // INGESTÃO DE ÁUDIO")
-            .setContentText("Conectando aos fluxos do YouTube...")
+            .setContentText(subtitle)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pendingIntent)
             .setProgress(100, 0, true)
@@ -168,6 +193,7 @@ class DownloadService : Service() {
         const val CHANNEL_ID = "hugh_download_channel"
         const val NOTIFICATION_ID = 2024
         const val ACTION_START_DOWNLOAD = "com.hughdevelopment.player.action.START_DOWNLOAD"
+        const val ACTION_ATTACH = "com.hughdevelopment.player.action.ATTACH"
         const val ACTION_CANCEL_DOWNLOAD = "com.hughdevelopment.player.action.CANCEL_DOWNLOAD"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_VIDEO_ID = "extra_video_id"
@@ -176,6 +202,17 @@ class DownloadService : Service() {
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START_DOWNLOAD
                 putExtra(EXTRA_URL, url)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun attachToActiveDownloads(context: Context) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_ATTACH
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

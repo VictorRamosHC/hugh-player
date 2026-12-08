@@ -2,11 +2,13 @@ package com.hughdevelopment.player.data.download
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
 import org.schabi.newpipe.extractor.stream.AudioStream
+import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
 data class ExtractedAudioInfo(
@@ -42,14 +44,30 @@ object YouTubeExtractorHelper : AudioStreamExtractor {
 
     fun isYouTubeUrl(url: String): Boolean = extractVideoId(url) != null
 
+    private val proxyClient: OkHttpClient by lazy {
+        HughDownloader.okHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     override suspend fun extractAudio(url: String): ExtractedAudioInfo = withContext(Dispatchers.IO) {
         val videoId = extractVideoId(url)
             ?: throw IllegalArgumentException("Link do YouTube inválido ou ID não encontrado: $url")
         val cleanUrl = "https://www.youtube.com/watch?v=$videoId"
 
-        var newPipeError: Exception? = null
+        // Tier 1: Native InnerTube Android / iOS Client Extractor (fast, avoids Web botguard)
+        var innerTubeError: Exception? = null
+        try {
+            return@withContext InnerTubeAudioExtractor.extractAudio(cleanUrl)
+        } catch (e: Exception) {
+            innerTubeError = e
+        }
 
-        // Tier 1: Enhanced NewPipeExtractor (with persistent CookieJar, SOCS/PREF cookies, clean UA)
+        // Tier 2: Enhanced NewPipeExtractor (with persistent CookieJar, SOCS/PREF cookies, clean UA)
+        var newPipeError: Exception? = null
         try {
             HughDownloader.initConsent()
             NewPipe.init(HughDownloader.getInstance())
@@ -82,33 +100,25 @@ object YouTubeExtractorHelper : AudioStreamExtractor {
                     title = sanitizeFileName(title),
                     artist = sanitizeFileName(artist),
                     durationSeconds = duration,
-                    streamUrl = selectedStream.url.orEmpty(),
+                    streamUrl = selectedStream.content.orEmpty(),
                     originalUrl = cleanUrl,
                     thumbnailUrl = thumbnail,
                     format = formatExt,
                     itag = selectedStream.itag,
                     averageBitrate = selectedStream.averageBitrate,
-                    extractorTier = "NEWPIPE_TIER1"
+                    extractorTier = "NEWPIPE_TIER2"
                 )
             }
         } catch (e: Exception) {
             newPipeError = e
         }
 
-        // Tier 2: Native InnerTube Android / iOS Client Extractor
-        var innerTubeError: Exception? = null
-        try {
-            return@withContext InnerTubeAudioExtractor.extractAudio(cleanUrl)
-        } catch (e: Exception) {
-            innerTubeError = e
-        }
-
-        // Tier 3: Resilient Public Proxy API (Piped / Invidious)
+        // Tier 3: Resilient Public Proxy API (Piped / Invidious) with fast-fail timeout
         try {
             return@withContext fetchFromProxy(cleanUrl, videoId)
         } catch (proxyError: Exception) {
             val failureSummary = buildString {
-                val allErrors = listOfNotNull(newPipeError?.message, innerTubeError?.message, proxyError.message)
+                val allErrors = listOfNotNull(innerTubeError?.message, newPipeError?.message, proxyError.message)
                 val hasReloadError = allErrors.any { it.contains("reload", ignoreCase = true) || it.contains("bot", ignoreCase = true) }
                 val hasCipherError = allErrors.any { it.contains("cipher", ignoreCase = true) || it.contains("signature", ignoreCase = true) }
 
@@ -118,8 +128,8 @@ object YouTubeExtractorHelper : AudioStreamExtractor {
                     append("Assinatura de áudio protegida (SignatureCipher). ")
                 }
                 append("Falha em todas as camadas de extração: ")
-                if (newPipeError != null) append("[Tier 1 NewPipe: ${newPipeError.message}] ")
-                if (innerTubeError != null) append("[Tier 2 InnerTube: ${innerTubeError.message}] ")
+                if (innerTubeError != null) append("[Tier 1 InnerTube: ${innerTubeError.message}] ")
+                if (newPipeError != null) append("[Tier 2 NewPipe: ${newPipeError.message}] ")
                 append("[Tier 3 Proxy: ${proxyError.message}]")
             }
             throw IllegalStateException(failureSummary, proxyError)
@@ -138,9 +148,9 @@ object YouTubeExtractorHelper : AudioStreamExtractor {
                     .url("$instance/streams/$videoId")
                     .header("User-Agent", "Mozilla/5.0")
                     .build()
-                val res = HughDownloader.okHttpClient.newCall(req).execute()
-                if (res.isSuccessful) {
-                    val body = res.body?.string().orEmpty()
+                proxyClient.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val body = res.body?.string().orEmpty()
                     val json = AetherJson.parse(body) as? AetherJson.Obj
                     if (json != null) {
                         val title = json.getString("title") ?: "Faixa Desconhecida"
@@ -189,6 +199,7 @@ object YouTubeExtractorHelper : AudioStreamExtractor {
                         }
                     }
                 }
+                }
             } catch (_: Exception) {}
         }
 
@@ -203,9 +214,9 @@ object YouTubeExtractorHelper : AudioStreamExtractor {
                     .url("$instance/api/v1/videos/$videoId")
                     .header("User-Agent", "Mozilla/5.0")
                     .build()
-                val res = HughDownloader.okHttpClient.newCall(req).execute()
-                if (res.isSuccessful) {
-                    val body = res.body?.string().orEmpty()
+                proxyClient.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val body = res.body?.string().orEmpty()
                     val json = AetherJson.parse(body) as? AetherJson.Obj
                     if (json != null) {
                         val title = json.getString("title") ?: "Faixa Desconhecida"
@@ -255,6 +266,7 @@ object YouTubeExtractorHelper : AudioStreamExtractor {
                             }
                         }
                     }
+                }
                 }
             } catch (_: Exception) {}
         }

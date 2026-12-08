@@ -110,7 +110,11 @@ fun DownloadsScreen(
     var isSubmitting by remember { mutableStateOf(false) }
 
     val inProgressDownloads = remember(allDownloads, liveStates) {
-        allDownloads.filter { it.status == DownloadEntity.STATUS_DOWNLOADING || it.status == DownloadEntity.STATUS_PENDING }
+        allDownloads.filter {
+            it.status == DownloadEntity.STATUS_DOWNLOADING ||
+                it.status == DownloadEntity.STATUS_PENDING ||
+                it.status == DownloadEntity.STATUS_FAILED
+        }
     }
     val completedDownloads = remember(allDownloads) {
         allDownloads.filter { it.status == DownloadEntity.STATUS_COMPLETED }
@@ -520,7 +524,22 @@ fun DownloadsScreen(
                                 DownloadProgressCard(
                                     entity = entity,
                                     liveState = liveState,
-                                    onCancel = { downloadManager.cancelDownload(entity.videoId) }
+                                    onCancel = {
+                                        if (entity.status == DownloadEntity.STATUS_FAILED) {
+                                            downloadManager.deleteDownload(entity.videoId)
+                                        } else {
+                                            downloadManager.cancelDownload(entity.videoId)
+                                        }
+                                    },
+                                    onRetry = {
+                                        downloadManager.enqueueDownload(
+                                            url = entity.originalUrl,
+                                            targetPlaylistId = entity.targetPlaylistId,
+                                            onError = { err ->
+                                                Toast.makeText(context, "Erro: $err", Toast.LENGTH_LONG).show()
+                                            }
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -563,11 +582,19 @@ fun DownloadsScreen(
 fun DownloadProgressCard(
     entity: DownloadEntity,
     liveState: DownloadLiveState?,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onRetry: (() -> Unit)? = null
 ) {
     val theme = LocalVaultTheme.current
-    val percent = liveState?.progressPercent ?: entity.progressPercent
-    val speed = liveState?.speedFormatted ?: "CONECTANDO..."
+    val isFailed = entity.status == DownloadEntity.STATUS_FAILED || liveState?.status == DownloadEntity.STATUS_FAILED
+    val errorText = entity.errorMessage ?: liveState?.errorMessage
+    val percent = if (isFailed) 0 else (liveState?.progressPercent ?: entity.progressPercent)
+    val speed = when {
+        isFailed -> "FALHOU"
+        liveState?.speedFormatted != null -> liveState.speedFormatted
+        entity.status == DownloadEntity.STATUS_PENDING -> "EXTRAINDO..."
+        else -> "CONECTANDO..."
+    }
     val eta = liveState?.etaFormatted ?: "--:--"
     val bytesDownloaded = liveState?.bytesDownloaded ?: entity.bytesDownloaded
     val totalBytes = liveState?.totalBytes ?: entity.totalBytes
@@ -619,7 +646,7 @@ fun DownloadProgressCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = entity.title,
+                        text = liveState?.title ?: entity.title,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp,
                         color = SigilWhite,
@@ -628,7 +655,7 @@ fun DownloadProgressCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${entity.artist} • ${entity.format.uppercase()}",
+                        text = "${liveState?.artist ?: entity.artist} • ${entity.format.uppercase()}",
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         color = SigilWhite.copy(alpha = 0.65f),
@@ -650,88 +677,149 @@ fun DownloadProgressCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Barra de Progresso Neon com as cores do tema ativo
-            val progressFraction = (percent / 100f).coerceIn(0f, 1f)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color(0xFF161622))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progressFraction)
-                        .height(6.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(theme.primaryAccent, theme.secondaryAccent)
-                            )
-                        )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Linha de Telemetria Detalhada: Porcentagem, Velocidade e ETA
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // % e Bytes
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            if (isFailed) {
+                if (!errorText.isNullOrBlank()) {
                     Text(
-                        text = "$percent%",
+                        text = errorText,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        color = theme.primaryAccent
+                        fontSize = 10.sp,
+                        color = theme.secondaryAccent.copy(alpha = 0.9f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (totalBytes > 0) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onRetry != null) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .quartzGlassCapsule(
+                                    cornerRadius = 8.dp,
+                                    backgroundColor = theme.primaryAccent.copy(alpha = 0.2f),
+                                    accentColor = theme.primaryAccent
+                                )
+                                .clickable(onClick = onRetry),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "TENTAR NOVAMENTE",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = SigilWhite
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .quartzGlassCapsule(
+                                cornerRadius = 8.dp,
+                                backgroundColor = Color(0x1AFFFFFF),
+                                accentColor = SigilWhite.copy(alpha = 0.25f)
+                            )
+                            .clickable(onClick = onCancel)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
-                            text = "(${DownloadManager.formatBytes(bytesDownloaded)} / ${DownloadManager.formatBytes(totalBytes)})",
+                            text = "REMOVER",
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            color = SigilWhite.copy(alpha = 0.5f)
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = SigilWhite.copy(alpha = 0.8f)
                         )
                     }
                 }
-
-                // Velocidade
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.Speed,
-                        contentDescription = null,
-                        tint = theme.secondaryAccent,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = speed,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        color = theme.secondaryAccent
+            } else {
+                // Barra de Progresso Neon com as cores do tema ativo
+                val progressFraction = (percent / 100f).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color(0xFF161622))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFraction)
+                            .height(6.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(theme.primaryAccent, theme.secondaryAccent)
+                                )
+                            )
                     )
                 }
 
-                // ETA Restante
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.Timer,
-                        contentDescription = null,
-                        tint = SigilWhite.copy(alpha = 0.6f),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "ETA $eta",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = SigilWhite.copy(alpha = 0.75f)
-                    )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Linha de Telemetria Detalhada: Porcentagem, Velocidade e ETA
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // % e Bytes
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "$percent%",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = theme.primaryAccent
+                        )
+                        if (totalBytes > 0) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "(${DownloadManager.formatBytes(bytesDownloaded)} / ${DownloadManager.formatBytes(totalBytes)})",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                color = SigilWhite.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+
+                    // Velocidade
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = null,
+                            tint = theme.secondaryAccent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = speed,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            color = theme.secondaryAccent
+                        )
+                    }
+
+                    // ETA Restante
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Timer,
+                            contentDescription = null,
+                            tint = SigilWhite.copy(alpha = 0.6f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "ETA $eta",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = SigilWhite.copy(alpha = 0.75f)
+                        )
+                    }
                 }
             }
         }

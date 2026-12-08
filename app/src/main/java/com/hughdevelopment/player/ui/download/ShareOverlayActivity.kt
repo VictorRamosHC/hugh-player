@@ -74,21 +74,25 @@ class ShareOverlayActivity : ComponentActivity() {
                 ShareOverlayContent(
                     initialUrl = sharedText,
                     onDismiss = { finish() },
-                    onConfirmDownload = { url ->
+                    onConfirmDownload = { info ->
                         try {
-                            try {
-                                DownloadService.startDownload(this@ShareOverlayActivity, url)
-                                Toast.makeText(this@ShareOverlayActivity, "Ingestão iniciada no Vault!", Toast.LENGTH_SHORT).show()
-                            } catch (_: Exception) {
-                                app?.downloadManager?.enqueueDownload(
-                                    url = url,
+                            val dm = app?.downloadManager
+                            if (dm != null) {
+                                dm.enqueueExtracted(
+                                    audioInfo = info,
                                     onStarted = {
                                         Toast.makeText(this@ShareOverlayActivity, "Ingestão iniciada no Vault!", Toast.LENGTH_SHORT).show()
+                                        try {
+                                            DownloadService.attachToActiveDownloads(this@ShareOverlayActivity)
+                                        } catch (_: Exception) {}
                                     },
                                     onError = { err ->
                                         Toast.makeText(this@ShareOverlayActivity, "Erro: $err", Toast.LENGTH_LONG).show()
                                     }
                                 )
+                            } else {
+                                DownloadService.startDownload(this@ShareOverlayActivity, info.originalUrl)
+                                Toast.makeText(this@ShareOverlayActivity, "Ingestão iniciada no Vault!", Toast.LENGTH_SHORT).show()
                             }
                         } catch (e: Exception) {
                             Toast.makeText(this@ShareOverlayActivity, "Falha ao enfileirar: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -112,7 +116,7 @@ class ShareOverlayActivity : ComponentActivity() {
 fun ShareOverlayContent(
     initialUrl: String?,
     onDismiss: () -> Unit,
-    onConfirmDownload: (String) -> Unit
+    onConfirmDownload: (ExtractedAudioInfo) -> Unit
 ) {
     val theme = LocalVaultTheme.current
     val scope = rememberCoroutineScope()
@@ -120,8 +124,9 @@ fun ShareOverlayContent(
     var isLoading by remember { mutableStateOf(initialUrl != null) }
     var extractedInfo by remember { mutableStateOf<ExtractedAudioInfo?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var retryKey by remember { mutableStateOf(0) }
 
-    LaunchedEffect(initialUrl) {
+    LaunchedEffect(initialUrl, retryKey) {
         if (initialUrl != null) {
             isLoading = true
             errorMessage = null
@@ -229,6 +234,28 @@ fun ShareOverlayContent(
                             fontSize = 11.sp,
                             color = SigilWhite.copy(alpha = 0.7f)
                         )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .quartzGlassCapsule(
+                                    cornerRadius = 12.dp,
+                                    backgroundColor = theme.primaryAccent.copy(alpha = 0.22f),
+                                    accentColor = theme.primaryAccent
+                                )
+                                .clickable { retryKey++ },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "TENTAR NOVAMENTE",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = SigilWhite,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
 
                     extractedInfo != null -> {
@@ -304,7 +331,7 @@ fun ShareOverlayContent(
                                     accentColor = theme.primaryAccent
                                 )
                                 .clickable {
-                                    onConfirmDownload(info.originalUrl)
+                                    onConfirmDownload(info)
                                 },
                             contentAlignment = Alignment.Center
                         ) {

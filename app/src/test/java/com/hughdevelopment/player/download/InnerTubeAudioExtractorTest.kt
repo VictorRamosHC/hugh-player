@@ -161,4 +161,43 @@ class InnerTubeAudioExtractorTest {
             assertTrue(e.message?.contains("The page needs to be reloaded.") == true)
         }
     }
+
+    @Test
+    fun testBuildPayload_androidIncludesVisitorDataAndChecks() {
+        val payload = InnerTubeAudioExtractor.buildPayload(
+            videoId = "ifN91YvHj7g",
+            clientName = InnerTubeAudioExtractor.ANDROID_CLIENT_NAME,
+            clientVersion = InnerTubeAudioExtractor.ANDROID_CLIENT_VERSION,
+            isIos = false,
+            visitorData = "CgtTestVisitorData123"
+        )
+        val parsed = AetherJson.parse(payload) as AetherJson.Obj
+        assertEquals("ifN91YvHj7g", parsed.getString("videoId"))
+        assertEquals("true", parsed.getString("contentCheckOk"))
+        assertEquals("true", parsed.getString("racyCheckOk"))
+        val client = parsed.getObj("context")?.getObj("client")
+        assertNotNull(client)
+        assertEquals("ANDROID", client?.getString("clientName"))
+        assertEquals("20.10.38", client?.getString("clientVersion"))
+        assertEquals("CgtTestVisitorData123", client?.getString("visitorData"))
+    }
+
+    @Test
+    fun testBuildPayload_iosIncludesVisitorDataAndDeviceDetails() {
+        val payload = InnerTubeAudioExtractor.buildPayload(
+            videoId = "ifN91YvHj7g",
+            clientName = InnerTubeAudioExtractor.IOS_CLIENT_NAME,
+            clientVersion = InnerTubeAudioExtractor.IOS_CLIENT_VERSION,
+            isIos = true,
+            visitorData = "CgtTestVisitorDataIos"
+        )
+        val parsed = AetherJson.parse(payload) as AetherJson.Obj
+        assertEquals("ifN91YvHj7g", parsed.getString("videoId"))
+        val client = parsed.getObj("context")?.getObj("client")
+        assertNotNull(client)
+        assertEquals("IOS", client?.getString("clientName"))
+        assertEquals("20.10.4", client?.getString("clientVersion"))
+        assertEquals("CgtTestVisitorDataIos", client?.getString("visitorData"))
+        assertEquals("Apple", client?.getString("deviceMake"))
+    }
 }

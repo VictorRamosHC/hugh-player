@@ -20,6 +20,7 @@ class YouTubeExtractorHelperFallbackTest {
         // Short link
         assertEquals("dQw4w9WgXcQ", YouTubeExtractorHelper.extractVideoId("https://youtu.be/dQw4w9WgXcQ"))
         assertEquals("dQw4w9WgXcQ", YouTubeExtractorHelper.extractVideoId("https://youtu.be/dQw4w9WgXcQ?si=abcdef12345"))
+        assertEquals("ifN91YvHj7g", YouTubeExtractorHelper.extractVideoId("https://youtu.be/ifN91YvHj7g?is=79WmepBQXv8xPPDR"))
 
         // Shorts
         assertEquals("dQw4w9WgXcQ", YouTubeExtractorHelper.extractVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ"))

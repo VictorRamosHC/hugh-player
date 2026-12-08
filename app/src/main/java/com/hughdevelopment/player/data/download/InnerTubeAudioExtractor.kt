@@ -278,24 +278,64 @@ sealed class AetherJson {
 /**
  * Native InnerTube Android / iOS Client Extractor.
  * Directly communicates with YouTube's /youtubei/v1/player endpoint using ANDROID
- * mobile client context (19.29.35, Android SDK 34), completely bypassing the Web
- * botguard "The page needs to be reloaded." verification error.
+ * mobile client context (20.10.38, Android SDK 34) with cached visitorData,
+ * bypassing the Web botguard "The page needs to be reloaded." verification error.
  */
 object InnerTubeAudioExtractor : AudioStreamExtractor {
 
     private const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+    private const val VISITOR_ID_URL = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private const val VISITOR_DATA_TTL_MS = 30L * 60L * 1000L
 
-    // Android client config (primary Tier 2: completely avoids Web reload challenge)
+    // Android client config (primary: avoids Web botguard & cipher)
     const val ANDROID_CLIENT_NAME = "ANDROID"
-    const val ANDROID_CLIENT_VERSION = "19.29.35"
+    const val ANDROID_CLIENT_VERSION = "20.10.38"
     const val ANDROID_SDK_VERSION = 34
-    const val ANDROID_USER_AGENT = "com.google.android.youtube/19.29.35 (Linux; U; Android 14; US) gzip"
+    const val ANDROID_USER_AGENT = "com.google.android.youtube/20.10.38 (Linux; U; Android 14; US) gzip"
 
     // iOS fallback client config
     const val IOS_CLIENT_NAME = "IOS"
-    const val IOS_CLIENT_VERSION = "19.45.4"
-    const val IOS_USER_AGENT = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X; US)"
+    const val IOS_CLIENT_VERSION = "20.10.4"
+    const val IOS_USER_AGENT = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+    @Volatile
+    private var cachedVisitorData: String? = null
+
+    @Volatile
+    private var cachedVisitorDataTimestamp: Long = 0L
+
+    private fun getOrFetchVisitorData(forceRefresh: Boolean = false): String? {
+        val now = System.currentTimeMillis()
+        val current = cachedVisitorData
+        if (!forceRefresh && !current.isNullOrBlank() && (now - cachedVisitorDataTimestamp) < VISITOR_DATA_TTL_MS) {
+            return current
+        }
+        return try {
+            val payload = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20250312.01.00"}}}"""
+            val req = Request.Builder()
+                .url(VISITOR_ID_URL)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .header("User-Agent", HughDownloader.DEFAULT_USER_AGENT)
+                .build()
+            HughDownloader.okHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body?.string().orEmpty()
+                val json = AetherJson.parse(body) as? AetherJson.Obj ?: return null
+                val vd = json.getObj("responseContext")?.getString("visitorData")
+                if (!vd.isNullOrBlank()) {
+                    cachedVisitorData = vd
+                    cachedVisitorDataTimestamp = now
+                    vd
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     override suspend fun extractAudio(url: String): ExtractedAudioInfo = withContext(Dispatchers.IO) {
         val videoId = YouTubeExtractorHelper.extractVideoId(url)
@@ -305,7 +345,8 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
         try {
             return@withContext requestPlayerAndExtract(videoId, isIos = false)
         } catch (androidErr: Exception) {
-            // Fall back to iOS client context
+            // Invalidate cached visitorData in case it became stale, then fall back to iOS
+            cachedVisitorData = null
             try {
                 return@withContext requestPlayerAndExtract(videoId, isIos = true)
             } catch (iosErr: Exception) {
@@ -321,8 +362,9 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
         val clientName = if (isIos) IOS_CLIENT_NAME else ANDROID_CLIENT_NAME
         val clientVersion = if (isIos) IOS_CLIENT_VERSION else ANDROID_CLIENT_VERSION
         val userAgent = if (isIos) IOS_USER_AGENT else ANDROID_USER_AGENT
+        val visitorData = getOrFetchVisitorData()
 
-        val payloadJson = buildPayload(videoId, clientName, clientVersion, isIos)
+        val payloadJson = buildPayload(videoId, clientName, clientVersion, isIos, visitorData)
         val requestBody = payloadJson.toRequestBody(JSON_MEDIA_TYPE)
 
         val requestBuilder = Request.Builder()
@@ -331,6 +373,10 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
             .header("User-Agent", userAgent)
             .header("X-Goog-Api-Format-Version", "2")
             .header("Content-Type", "application/json")
+
+        if (!visitorData.isNullOrBlank()) {
+            requestBuilder.header("X-Goog-Visitor-Id", visitorData)
+        }
 
         if (!isIos) {
             requestBuilder.header("X-YouTube-Client-Name", "3")
@@ -342,6 +388,9 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
 
         HughDownloader.okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
+                if (response.code == 400 || response.code == 403) {
+                    cachedVisitorData = null
+                }
                 throw IllegalStateException("InnerTube HTTP error: ${response.code} ${response.message}")
             }
 
@@ -357,7 +406,18 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
         }
     }
 
-    private fun buildPayload(videoId: String, clientName: String, clientVersion: String, isIos: Boolean): String {
+    internal fun buildPayload(
+        videoId: String,
+        clientName: String,
+        clientVersion: String,
+        isIos: Boolean,
+        visitorData: String? = null
+    ): String {
+        val visitorField = if (!visitorData.isNullOrBlank()) {
+            "\n                  \"visitorData\": \"$visitorData\","
+        } else {
+            ""
+        }
         return if (!isIos) {
             """
             {
@@ -368,7 +428,7 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
                   "platform": "MOBILE",
                   "osName": "Android",
                   "osVersion": "14",
-                  "androidSdkVersion": $ANDROID_SDK_VERSION,
+                  "androidSdkVersion": $ANDROID_SDK_VERSION,$visitorField
                   "hl": "en",
                   "gl": "US",
                   "utcOffsetMinutes": 0
@@ -382,6 +442,8 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
                 }
               },
               "videoId": "$videoId",
+              "contentCheckOk": true,
+              "racyCheckOk": true,
               "playbackContext": {
                 "contentPlaybackContext": {
                   "html5Preference": "HTML5_PREF_WANTS"
@@ -396,7 +458,10 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
                 "client": {
                   "clientName": "$clientName",
                   "clientVersion": "$clientVersion",
+                  "deviceMake": "Apple",
                   "deviceModel": "iPhone16,2",
+                  "osName": "iPhone",
+                  "osVersion": "18.3.2.22D82",$visitorField
                   "hl": "en",
                   "gl": "US",
                   "utcOffsetMinutes": 0
@@ -410,6 +475,8 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
                 }
               },
               "videoId": "$videoId",
+              "contentCheckOk": true,
+              "racyCheckOk": true,
               "playbackContext": {
                 "contentPlaybackContext": {
                   "html5Preference": "HTML5_PREF_WANTS"
