@@ -9,7 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -34,27 +36,50 @@ fun CybersigilBackground(
     isRotating: Boolean = true
 ) {
     val theme = LocalVaultTheme.current
-    val transition = rememberInfiniteTransition(label = "CelestialSigilTransition")
+    val shouldRotate = showHalo && isRotating
 
-    val orbitAngle1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 32000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "OrbitAngle1"
-    )
+    val orbitAngle1State: State<Float>
+    val orbitAngle2State: State<Float>
+    if (shouldRotate) {
+        val transition = rememberInfiniteTransition(label = "CelestialSigilTransition")
+        orbitAngle1State = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 32000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "OrbitAngle1"
+        )
+        orbitAngle2State = transition.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 24000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "OrbitAngle2"
+        )
+    } else {
+        orbitAngle1State = remember { mutableFloatStateOf(0f) }
+        orbitAngle2State = remember { mutableFloatStateOf(0f) }
+    }
 
-    val orbitAngle2 by transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 24000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "OrbitAngle2"
-    )
+    val strokeFine = remember { Stroke(width = 1.0f) }
+    val strokeDashed = remember {
+        Stroke(
+            width = 1.1f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
+        )
+    }
+    val strokeDashedOuter = remember {
+        Stroke(
+            width = 0.9f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
+        )
+    }
+    val strokeBold = remember { Stroke(width = 1.8f) }
+    val cornerPath = remember { Path() }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
@@ -63,12 +88,6 @@ fun CybersigilBackground(
         val cy = h / 2f
 
         val wireColor = WireframeBorder.copy(alpha = 0.45f)
-        val strokeFine = Stroke(width = 1.0f)
-        val strokeDashed = Stroke(
-            width = 1.1f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
-        )
-        val strokeBold = Stroke(width = 1.8f)
 
         // 1. Neoclassical Hermetic Halo & Sacred Cyber Geometry (Center Background)
         if (showHalo) {
@@ -78,7 +97,7 @@ fun CybersigilBackground(
             drawCircle(wireColor.copy(alpha = 0.20f), radius = haloRadius * 0.70f, center = Offset(cx, cy), style = strokeFine)
 
             // Outer Orbit 1 (Clockwise)
-            rotate(degrees = if (isRotating) orbitAngle1 else 0f, pivot = Offset(cx, cy)) {
+            rotate(degrees = orbitAngle1State.value, pivot = Offset(cx, cy)) {
                 drawCircle(
                     color = theme.primaryAccent.copy(alpha = 0.22f),
                     radius = haloRadius,
@@ -102,15 +121,12 @@ fun CybersigilBackground(
             }
 
             // Outer Orbit 2 (Counter-Clockwise)
-            rotate(degrees = if (isRotating) orbitAngle2 else 0f, pivot = Offset(cx, cy)) {
+            rotate(degrees = orbitAngle2State.value, pivot = Offset(cx, cy)) {
                 drawCircle(
                     color = theme.secondaryAccent.copy(alpha = 0.16f),
                     radius = haloRadius * 1.18f,
                     center = Offset(cx, cy),
-                    style = Stroke(
-                        width = 0.9f,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
-                    )
+                    style = strokeDashedOuter
                 )
                 val tickLen = 18f
                 drawLine(
@@ -133,12 +149,11 @@ fun CybersigilBackground(
         val bracketSize = 36f
 
         // Top Left [ + ]
-        val pathTL = Path().apply {
-            moveTo(cornerOffset, cornerOffset + bracketSize)
-            lineTo(cornerOffset, cornerOffset)
-            lineTo(cornerOffset + bracketSize, cornerOffset)
-        }
-        drawPath(pathTL, wireColor, style = strokeBold)
+        cornerPath.reset()
+        cornerPath.moveTo(cornerOffset, cornerOffset + bracketSize)
+        cornerPath.lineTo(cornerOffset, cornerOffset)
+        cornerPath.lineTo(cornerOffset + bracketSize, cornerOffset)
+        drawPath(cornerPath, wireColor, style = strokeBold)
         drawLine(
             theme.primaryAccent.copy(alpha = 0.7f),
             Offset(cornerOffset, cornerOffset),
@@ -147,12 +162,11 @@ fun CybersigilBackground(
         )
 
         // Top Right
-        val pathTR = Path().apply {
-            moveTo(w - cornerOffset - bracketSize, cornerOffset)
-            lineTo(w - cornerOffset, cornerOffset)
-            lineTo(w - cornerOffset, cornerOffset + bracketSize)
-        }
-        drawPath(pathTR, wireColor, style = strokeBold)
+        cornerPath.reset()
+        cornerPath.moveTo(w - cornerOffset - bracketSize, cornerOffset)
+        cornerPath.lineTo(w - cornerOffset, cornerOffset)
+        cornerPath.lineTo(w - cornerOffset, cornerOffset + bracketSize)
+        drawPath(cornerPath, wireColor, style = strokeBold)
         drawLine(
             theme.secondaryAccent.copy(alpha = 0.7f),
             Offset(w - cornerOffset, cornerOffset),
@@ -161,19 +175,17 @@ fun CybersigilBackground(
         )
 
         // Bottom Left
-        val pathBL = Path().apply {
-            moveTo(cornerOffset, h - cornerOffset - bracketSize)
-            lineTo(cornerOffset, h - cornerOffset)
-            lineTo(cornerOffset + bracketSize, h - cornerOffset)
-        }
-        drawPath(pathBL, wireColor, style = strokeBold)
+        cornerPath.reset()
+        cornerPath.moveTo(cornerOffset, h - cornerOffset - bracketSize)
+        cornerPath.lineTo(cornerOffset, h - cornerOffset)
+        cornerPath.lineTo(cornerOffset + bracketSize, h - cornerOffset)
+        drawPath(cornerPath, wireColor, style = strokeBold)
 
         // Bottom Right
-        val pathBR = Path().apply {
-            moveTo(w - cornerOffset - bracketSize, h - cornerOffset)
-            lineTo(w - cornerOffset, h - cornerOffset)
-            lineTo(w - cornerOffset, h - cornerOffset - bracketSize)
-        }
-        drawPath(pathBR, wireColor, style = strokeBold)
+        cornerPath.reset()
+        cornerPath.moveTo(w - cornerOffset - bracketSize, h - cornerOffset)
+        cornerPath.lineTo(w - cornerOffset, h - cornerOffset)
+        cornerPath.lineTo(w - cornerOffset, h - cornerOffset - bracketSize)
+        drawPath(cornerPath, wireColor, style = strokeBold)
     }
 }

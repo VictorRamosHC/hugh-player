@@ -30,8 +30,8 @@ android {
         applicationId = "com.hughdevelopment.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.1.0"
+        versionCode = 17
+        versionName = "2.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -41,11 +41,13 @@ android {
 
     signingConfigs {
         create("hughSigning") {
-            val signingStoreFilePath = getSigningProperty("signing.storeFile", "SIGNING_STORE_FILE", "keystore/hugh_vault.keystore")
-            storeFile = file(signingStoreFilePath)
-            storePassword = getSigningProperty("signing.storePassword", "SIGNING_STORE_PASSWORD", "hughdevelopment")
-            keyAlias = getSigningProperty("signing.keyAlias", "SIGNING_KEY_ALIAS", "hughvaultkey")
-            keyPassword = getSigningProperty("signing.keyPassword", "SIGNING_KEY_PASSWORD", "hughdevelopment")
+            val signingStoreFilePath = getSigningProperty("signing.storeFile", "SIGNING_STORE_FILE", "")
+            if (signingStoreFilePath.isNotBlank() && file(signingStoreFilePath).exists()) {
+                storeFile = file(signingStoreFilePath)
+                storePassword = getSigningProperty("signing.storePassword", "SIGNING_STORE_PASSWORD", "")
+                keyAlias = getSigningProperty("signing.keyAlias", "SIGNING_KEY_ALIAS", "")
+                keyPassword = getSigningProperty("signing.keyPassword", "SIGNING_KEY_PASSWORD", "")
+            }
         }
     }
 
@@ -53,7 +55,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("hughSigning")
+            val hughSigning = signingConfigs.getByName("hughSigning")
+            signingConfig = if (hughSigning.storeFile != null) hughSigning else signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -62,7 +65,6 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
-            signingConfig = signingConfigs.getByName("hughSigning")
         }
     }
 

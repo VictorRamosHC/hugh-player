@@ -59,11 +59,17 @@ class MusicPlayerController(
     private val _playlist = MutableStateFlow<List<Song>>(emptyList())
     val playlist = _playlist.asStateFlow()
 
+    private val _currentIndex = MutableStateFlow(-1)
+
     // Reactive upcoming playback queue (Spotify-style)
-    val queue: StateFlow<List<Song>> = combine(_playlist, _currentSong) { playlist, current ->
+    val queue: StateFlow<List<Song>> = combine(_playlist, _currentSong, _currentIndex) { playlist, current, currentIdx ->
         if (current == null) playlist
         else {
-            val idx = playlist.indexOfFirst { it.id == current.id }
+            val idx = if (currentIdx in playlist.indices && playlist[currentIdx].id == current.id) {
+                currentIdx
+            } else {
+                playlist.indexOfFirst { it.id == current.id }
+            }
             if (idx >= 0 && idx + 1 < playlist.size) {
                 playlist.subList(idx + 1, playlist.size)
             } else {
@@ -111,8 +117,10 @@ class MusicPlayerController(
                     _isShuffleEnabled.value = shuffleModeEnabled
                     _repeatMode.value = repeatMode
                     _isPlaying.value = isPlaying
+                    _currentIndex.value = currentMediaItemIndex
                     currentMediaItem?.mediaId?.toLongOrNull()?.let { activeId ->
-                        val song = _playlist.value.find { it.id == activeId }
+                        val song = _playlist.value.getOrNull(currentMediaItemIndex)?.takeIf { it.id == activeId }
+                            ?: _playlist.value.find { it.id == activeId }
                         if (song != null) {
                             _currentSong.value = song
                             _durationMs.value = song.durationMs
@@ -163,15 +171,39 @@ class MusicPlayerController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
-                skipNextWithFade()
+                val controller = mediaController
+                if (controller?.repeatMode == Player.REPEAT_MODE_OFF) {
+                    isPlayIntended = false
+                    _isPlaying.value = false
+                    stopPositionTracker()
+                } else {
+                    skipNextWithFade()
+                }
             }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val currentIdx = mediaController?.currentMediaItemIndex ?: -1
+            _currentIndex.value = currentIdx
             mediaItem?.mediaId?.toLongOrNull()?.let { songId ->
-                val song = _playlist.value.find { it.id == songId }
+                val playlistSnapshot = _playlist.value
+                val song = playlistSnapshot.getOrNull(currentIdx)?.takeIf { it.id == songId }
+                    ?: playlistSnapshot.find { it.id == songId }
                 if (song != null) {
                     if (song.isHidden) {
+                        val hasPlayableSong = playlistSnapshot.any { !it.isHidden }
+                        val hasRemainingPlayable = if (mediaController?.repeatMode == Player.REPEAT_MODE_OFF && currentIdx >= 0) {
+                            playlistSnapshot.drop(currentIdx + 1).any { !it.isHidden }
+                        } else {
+                            hasPlayableSong
+                        }
+                        if (!hasPlayableSong || !hasRemainingPlayable) {
+                            isPlayIntended = false
+                            _isPlaying.value = false
+                            mediaController?.pause()
+                            stopPositionTracker()
+                            return
+                        }
                         skipNextWithFade()
                         return
                     }
@@ -229,6 +261,7 @@ class MusicPlayerController(
 
         val mediaItems = newPlaylist.map { toMediaItem(it) }
         val targetIndex = newPlaylist.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        _currentIndex.value = targetIndex
         controller.setMediaItems(mediaItems, targetIndex, positionMs)
         controller.prepare()
         controller.volume = 1.0f
@@ -251,6 +284,7 @@ class MusicPlayerController(
 
         val mediaItems = newPlaylist.map { toMediaItem(it) }
         val targetIndex = newPlaylist.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        _currentIndex.value = targetIndex
 
         controller.setMediaItems(mediaItems, targetIndex, 0L)
         controller.prepare()
@@ -496,8 +530,8 @@ class MusicPlayerController(
             playSong(songs.first(), songs)
             return
         }
-        val currentIdx = currentPlaylist.indexOfFirst { it.id == current.id }
-        val insertIdx = if (currentIdx >= 0) currentIdx + 1 else currentPlaylist.size
+        val currentIdx = controller.currentMediaItemIndex
+        val insertIdx = if (currentIdx in currentPlaylist.indices) currentIdx + 1 else currentPlaylist.size
         val newPlaylist = currentPlaylist.toMutableList().apply {
             addAll(insertIdx, songs)
         }
@@ -528,10 +562,9 @@ class MusicPlayerController(
 
     fun moveQueueItem(fromQueueIdx: Int, toQueueIdx: Int) {
         val controller = mediaController ?: return
-        val current = _currentSong.value ?: return
         val currentPlaylist = _playlist.value
-        val currentIdx = currentPlaylist.indexOfFirst { it.id == current.id }
-        if (currentIdx < 0) return
+        val currentIdx = controller.currentMediaItemIndex
+        if (currentIdx !in currentPlaylist.indices) return
 
         val fromPlaylistIdx = currentIdx + 1 + fromQueueIdx
         val toPlaylistIdx = currentIdx + 1 + toQueueIdx
@@ -547,10 +580,9 @@ class MusicPlayerController(
 
     fun removeFromQueue(queueIdx: Int) {
         val controller = mediaController ?: return
-        val current = _currentSong.value ?: return
         val currentPlaylist = _playlist.value
-        val currentIdx = currentPlaylist.indexOfFirst { it.id == current.id }
-        if (currentIdx < 0) return
+        val currentIdx = controller.currentMediaItemIndex
+        if (currentIdx !in currentPlaylist.indices) return
 
         val targetIdx = currentIdx + 1 + queueIdx
         if (targetIdx in currentPlaylist.indices) {
@@ -563,10 +595,9 @@ class MusicPlayerController(
 
     fun clearQueue() {
         val controller = mediaController ?: return
-        val current = _currentSong.value ?: return
         val currentPlaylist = _playlist.value
-        val currentIdx = currentPlaylist.indexOfFirst { it.id == current.id }
-        if (currentIdx < 0) return
+        val currentIdx = controller.currentMediaItemIndex
+        if (currentIdx !in currentPlaylist.indices) return
 
         val itemsToRemove = currentPlaylist.size - (currentIdx + 1)
         if (itemsToRemove > 0) {

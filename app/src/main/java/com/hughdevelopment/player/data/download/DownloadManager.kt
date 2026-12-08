@@ -3,6 +3,8 @@ package com.hughdevelopment.player.data.download
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.hughdevelopment.player.data.db.DownloadDao
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -48,6 +51,7 @@ class DownloadManager private constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val enqueuingVideoIds = ConcurrentHashMap.newKeySet<String>()
 
     // Telemetria em memória atualizada em tempo real (60fps) para a UI
     private val _liveStates = MutableStateFlow<Map<String, DownloadLiveState>>(emptyMap())
@@ -68,9 +72,16 @@ class DownloadManager private constructor(
      * Inicia o fluxo completo de download para uma URL do YouTube
      */
     fun enqueueDownload(url: String, targetPlaylistId: Long? = null, onStarted: ((String) -> Unit)? = null, onError: ((String) -> Unit)? = null) {
+        val extractedId = YouTubeExtractorHelper.extractVideoId(url)
+        if (extractedId != null) {
+            if (activeJobs[extractedId]?.isActive == true || !enqueuingVideoIds.add(extractedId)) {
+                return
+            }
+        }
+
         scope.launch {
             try {
-                val videoId = YouTubeExtractorHelper.extractVideoId(url)
+                val videoId = extractedId
                     ?: throw IllegalArgumentException("Link do YouTube inválido: $url")
 
                 withContext(Dispatchers.Main) {
@@ -104,6 +115,10 @@ class DownloadManager private constructor(
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     onError?.invoke(e.message ?: "Falha ao processar link")
+                }
+            } finally {
+                if (extractedId != null) {
+                    enqueuingVideoIds.remove(extractedId)
                 }
             }
         }
@@ -149,75 +164,129 @@ class DownloadManager private constructor(
                     .header("Connection", "keep-alive")
                     .build()
 
-                val response = HughDownloader.okHttpClient.newCall(request).execute()
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Erro no servidor de áudio (HTTP ${response.code})")
-                }
-
-                val body = response.body ?: throw IllegalStateException("Corpo da resposta vazio")
-                val totalBytes = body.contentLength().let { if (it > 0) it else entity.totalBytes }
-
+                var totalBytes = entity.totalBytes
                 var downloadedBytes = 0L
-                val bufferSize = 64 * 1024 // Buffer de 64 KB para máxima taxa de transferência
-                val buffer = ByteArray(bufferSize)
 
-                body.byteStream().use { inputStream: InputStream ->
-                    BufferedOutputStream(FileOutputStream(tempFile), bufferSize).use { outputStream ->
-                        var readBytes: Int
-                        while (inputStream.read(buffer).also { readBytes = it } != -1) {
-                            outputStream.write(buffer, 0, readBytes)
-                            downloadedBytes += readBytes
+                HughDownloader.okHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("Erro no servidor de áudio (HTTP ${response.code})")
+                    }
 
-                            val now = System.currentTimeMillis()
-                            val speedDeltaTime = now - lastSpeedCheckTime
+                    val body = response.body ?: throw IllegalStateException("Corpo da resposta vazio")
+                    totalBytes = body.contentLength().let { if (it > 0) it else entity.totalBytes }
 
-                            // Atualiza a velocidade calculada e ETA a cada 400ms
-                            if (speedDeltaTime >= 400) {
-                                val bytesDelta = downloadedBytes - bytesAtLastSpeedCheck
-                                currentSpeedBps = if (speedDeltaTime > 0) (bytesDelta * 1000) / speedDeltaTime else 0L
+                    val bufferSize = 64 * 1024 // Buffer de 64 KB para máxima taxa de transferência
+                    val buffer = ByteArray(bufferSize)
 
-                                lastSpeedCheckTime = now
-                                bytesAtLastSpeedCheck = downloadedBytes
+                    body.byteStream().use { inputStream: InputStream ->
+                        BufferedOutputStream(FileOutputStream(tempFile), bufferSize).use { outputStream ->
+                            var readBytes: Int
+                            while (inputStream.read(buffer).also { readBytes = it } != -1) {
+                                outputStream.write(buffer, 0, readBytes)
+                                downloadedBytes += readBytes
 
-                                val speedFormatted = formatSpeed(currentSpeedBps)
-                                val etaFormatted = formatEta(downloadedBytes, totalBytes, currentSpeedBps)
-                                val percent = if (totalBytes > 0) ((downloadedBytes * 100f) / totalBytes).toInt().coerceIn(0, 100) else 0
+                                val now = System.currentTimeMillis()
+                                val speedDeltaTime = now - lastSpeedCheckTime
 
-                                // Atualiza stateflow em memória (sem bloquear I/O)
-                                updateLiveState(
-                                    DownloadLiveState(
+                                // Atualiza a velocidade calculada e ETA a cada 400ms
+                                if (speedDeltaTime >= 400) {
+                                    val bytesDelta = downloadedBytes - bytesAtLastSpeedCheck
+                                    currentSpeedBps = if (speedDeltaTime > 0) (bytesDelta * 1000) / speedDeltaTime else 0L
+
+                                    lastSpeedCheckTime = now
+                                    bytesAtLastSpeedCheck = downloadedBytes
+
+                                    val speedFormatted = formatSpeed(currentSpeedBps)
+                                    val etaFormatted = formatEta(downloadedBytes, totalBytes, currentSpeedBps)
+                                    val percent = if (totalBytes > 0) ((downloadedBytes * 100f) / totalBytes).toInt().coerceIn(0, 100) else 0
+
+                                    // Atualiza stateflow em memória (sem bloquear I/O)
+                                    updateLiveState(
+                                        DownloadLiveState(
+                                            videoId = entity.videoId,
+                                            title = entity.title,
+                                            artist = entity.artist,
+                                            bytesDownloaded = downloadedBytes,
+                                            totalBytes = totalBytes,
+                                            progressPercent = percent,
+                                            speedBytesPerSec = currentSpeedBps,
+                                            speedFormatted = speedFormatted,
+                                            etaFormatted = etaFormatted,
+                                            status = DownloadEntity.STATUS_DOWNLOADING
+                                        )
+                                    )
+                                }
+
+                                // Grava no banco a cada 1.2 segundos para persistência
+                                if (now - lastDbUpdateTime >= 1200) {
+                                    downloadDao.updateProgress(
                                         videoId = entity.videoId,
-                                        title = entity.title,
-                                        artist = entity.artist,
                                         bytesDownloaded = downloadedBytes,
                                         totalBytes = totalBytes,
-                                        progressPercent = percent,
-                                        speedBytesPerSec = currentSpeedBps,
-                                        speedFormatted = speedFormatted,
-                                        etaFormatted = etaFormatted,
                                         status = DownloadEntity.STATUS_DOWNLOADING
                                     )
-                                )
+                                    lastDbUpdateTime = now
+                                }
                             }
-
-                            // Grava no banco a cada 1.2 segundos para persistência
-                            if (now - lastDbUpdateTime >= 1200) {
-                                downloadDao.updateProgress(
-                                    videoId = entity.videoId,
-                                    bytesDownloaded = downloadedBytes,
-                                    totalBytes = totalBytes,
-                                    status = DownloadEntity.STATUS_DOWNLOADING
-                                )
-                                lastDbUpdateTime = now
-                            }
+                            outputStream.flush()
                         }
-                        outputStream.flush()
                     }
                 }
 
-                // Renomeia o arquivo temporário para o destino final
-                if (finalFile.exists()) finalFile.delete()
-                tempFile.renameTo(finalFile)
+                // Registra e move o arquivo para Environment.DIRECTORY_MUSIC/AetherVault
+                val mimeType = if (entity.format.equals("opus", ignoreCase = true)) "audio/ogg" else "audio/mp4"
+                val artistName = if (entity.artist.isNotBlank() && entity.artist != "Unknown") entity.artist else "Artista Desconhecido"
+                val displayName = "$baseFileName.${entity.format}"
+                var insertedUri: Uri? = null
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Audio.Media.TITLE, entity.title)
+                        put(MediaStore.Audio.Media.ARTIST, artistName)
+                        put(MediaStore.Audio.Media.ALBUM, "Aether Vault")
+                        put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                        put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+                        put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+                        put(MediaStore.Audio.Media.SIZE, tempFile.length())
+                        put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/AetherVault")
+                        put(MediaStore.Audio.Media.IS_PENDING, 1)
+                        if (entity.durationSeconds > 0) {
+                            put(MediaStore.Audio.Media.DURATION, entity.durationSeconds * 1000L)
+                        }
+                    }
+                    insertedUri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                    if (insertedUri != null) {
+                        context.contentResolver.openOutputStream(insertedUri)?.use { out ->
+                            tempFile.inputStream().use { input -> input.copyTo(out) }
+                        }
+                        val doneValues = ContentValues().apply {
+                            put(MediaStore.Audio.Media.IS_PENDING, 0)
+                        }
+                        context.contentResolver.update(insertedUri, doneValues, null, null)
+                        tempFile.delete()
+                    }
+                }
+
+                if (insertedUri == null) {
+                    if (finalFile.exists()) finalFile.delete()
+                    tempFile.renameTo(finalFile)
+                    try {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Audio.Media.TITLE, entity.title)
+                            put(MediaStore.Audio.Media.ARTIST, artistName)
+                            put(MediaStore.Audio.Media.ALBUM, "Aether Vault")
+                            put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                            put(MediaStore.Audio.Media.DATA, finalFile.absolutePath)
+                            put(MediaStore.Audio.Media.DISPLAY_NAME, finalFile.name)
+                            put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+                            put(MediaStore.Audio.Media.SIZE, finalFile.length())
+                            if (entity.durationSeconds > 0) {
+                                put(MediaStore.Audio.Media.DURATION, entity.durationSeconds * 1000L)
+                            }
+                        }
+                        insertedUri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                    } catch (_: Exception) {}
+                }
 
                 // Atualiza banco com STATUS_COMPLETED
                 downloadDao.updateProgress(
@@ -243,40 +312,40 @@ class DownloadManager private constructor(
                     )
                 )
 
-                // 1. Direct MediaStore registration with audio tags & metadata
-                val mimeType = if (entity.format.equals("opus", ignoreCase = true)) "audio/ogg" else "audio/mp4"
-                try {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Audio.Media.TITLE, entity.title)
-                        put(MediaStore.Audio.Media.ARTIST, if (entity.artist.isNotBlank() && entity.artist != "Unknown") entity.artist else "Artista Desconhecido")
-                        put(MediaStore.Audio.Media.ALBUM, "Aether Vault")
-                        put(MediaStore.Audio.Media.IS_MUSIC, 1)
-                        put(MediaStore.Audio.Media.DATA, finalFile.absolutePath)
-                        put(MediaStore.Audio.Media.DISPLAY_NAME, finalFile.name)
-                        put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
-                        put(MediaStore.Audio.Media.SIZE, finalFile.length())
-                        if (entity.durationSeconds > 0) {
-                            put(MediaStore.Audio.Media.DURATION, entity.durationSeconds * 1000L)
+                val onScanOrInsertComplete = {
+                    scope.launch {
+                        repository.refreshLibrary()
+                        val targetPid = entity.targetPlaylistId
+                        if (targetPid != null) {
+                            val currentSongs = repository.getCurrentSongs()
+                            val matchedSong = currentSongs.firstOrNull { song ->
+                                (insertedUri != null && song.contentUri == insertedUri) ||
+                                    song.dataPath == finalFile.absolutePath ||
+                                    song.title.equals(entity.title, ignoreCase = true)
+                            }
+                            if (matchedSong != null) {
+                                repository.addSongToPlaylist(targetPid, matchedSong.id)
+                            }
                         }
                     }
-                    context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-                } catch (_: Exception) {}
+                }
 
-                // 2. Notifica o MediaScannerConnection do Android para indexação imediata
-                withContext(Dispatchers.Main) {
-                    val scanMimeTypes = if (entity.format.equals("opus", ignoreCase = true)) {
-                        arrayOf("audio/ogg", "audio/opus")
-                    } else {
-                        arrayOf("audio/mp4", "audio/m4a", "audio/aac")
-                    }
-                    MediaScannerConnection.scanFile(
-                        context,
-                        arrayOf(finalFile.absolutePath),
-                        scanMimeTypes
-                    ) { _, _ ->
-                        scope.launch {
-                            // Se havia playlist de destino, adiciona após recarregar
-                            repository.refreshLibrary()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && insertedUri != null) {
+                    onScanOrInsertComplete()
+                } else {
+                    // Notifica o MediaScannerConnection do Android para indexação imediata
+                    withContext(Dispatchers.Main) {
+                        val scanMimeTypes = if (entity.format.equals("opus", ignoreCase = true)) {
+                            arrayOf("audio/ogg", "audio/opus")
+                        } else {
+                            arrayOf("audio/mp4", "audio/m4a", "audio/aac")
+                        }
+                        MediaScannerConnection.scanFile(
+                            context,
+                            arrayOf(finalFile.absolutePath),
+                            scanMimeTypes
+                        ) { _, _ ->
+                            onScanOrInsertComplete()
                         }
                     }
                 }
@@ -334,27 +403,24 @@ class DownloadManager private constructor(
     }
 
     private fun updateLiveState(state: DownloadLiveState) {
-        val current = _liveStates.value.toMutableMap()
-        current[state.videoId] = state
-        _liveStates.value = current
+        _liveStates.update { it + (state.videoId to state) }
     }
 
     private fun removeLiveState(videoId: String) {
-        val current = _liveStates.value.toMutableMap()
-        current.remove(videoId)
-        _liveStates.value = current
+        _liveStates.update { it - videoId }
     }
 
     private fun getDownloadDestinationFolder(): File {
-        // Scoped Storage compliance (TargetSdk 35):
-        // Avoid direct public path writes (Environment.getExternalStoragePublicDirectory) which throw EACCES.
-        // Route to app-specific external storage or fallback to internal filesDir.
-        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+        val baseDir = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        } else {
+            context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+        }
         val vaultDir = File(baseDir, "AetherVault")
         if (vaultDir.exists() || vaultDir.mkdirs()) {
             return vaultDir
         }
-        return baseDir
+        return context.filesDir
     }
 
     companion object {

@@ -10,7 +10,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,27 +43,36 @@ fun VaultThemeWallpaperBackdrop(
     wallpaperAlpha: Float = 0.35f,
     theme: VaultThemeConfig = LocalVaultTheme.current
 ) {
-    val transition = rememberInfiniteTransition(label = "ThemeWallpaperTransition")
+    val isVisible = wallpaperAlpha > 0.01f
+    val orbitAngleState: State<Float>
+    val breathPulseState: State<Float>
 
-    val orbitAngle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 36000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "OrbitAngle"
-    )
+    if (isVisible) {
+        val transition = rememberInfiniteTransition(label = "ThemeWallpaperTransition")
+        orbitAngleState = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 36000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "OrbitAngle"
+        )
+        breathPulseState = transition.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.15f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5500, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "BreathPulse"
+        )
+    } else {
+        orbitAngleState = remember { mutableFloatStateOf(0f) }
+        breathPulseState = remember { mutableFloatStateOf(1.0f) }
+    }
 
-    val breathPulse by transition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "BreathPulse"
-    )
+    val cache = remember { WallpaperDrawCache() }
 
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -76,41 +87,112 @@ fun VaultThemeWallpaperBackdrop(
 
             if (alphaMultiplier <= 0.01f) return@Canvas
 
+            val orbitAngle = orbitAngleState.value
+            val breathPulse = breathPulseState.value
+            cache.ensureSize(w, h, theme.wallpaperStyle)
+
             when (theme.wallpaperStyle) {
                 VaultWallpaperStyle.DOGE_MEME_ALTAR -> {
-                    drawDogeMemeAltar(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle)
+                    drawDogeMemeAltar(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle, cache)
                 }
                 VaultWallpaperStyle.WIN95_VAPORWAVE_CRT -> {
-                    drawWin95Vaporwave(w, h, cx, cy, theme, alphaMultiplier, breathPulse)
+                    drawWin95Vaporwave(w, h, cx, cy, theme, alphaMultiplier, breathPulse, cache)
                 }
                 VaultWallpaperStyle.TERRA_BRASILIS_CONCRETE -> {
-                    drawTerraBrasilis(w, h, cx, cy, theme, alphaMultiplier, breathPulse)
+                    drawTerraBrasilis(w, h, cx, cy, theme, alphaMultiplier, breathPulse, cache)
                 }
                 VaultWallpaperStyle.MONOLITH_NULL_ECLIPSE -> {
-                    drawMonolithNull(w, h, cx, cy, theme, alphaMultiplier, breathPulse)
+                    drawMonolithNull(w, h, cx, cy, theme, alphaMultiplier, breathPulse, cache)
                 }
                 VaultWallpaperStyle.ACID_HAZARD_RADIATION -> {
-                    drawAcidProtocol(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle)
+                    drawAcidProtocol(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle, cache)
                 }
                 VaultWallpaperStyle.ELDRITCH_GOTHIC_CATHEDRAL -> {
-                    drawEldritchCathedral(w, h, cx, cy, theme, alphaMultiplier, breathPulse)
+                    drawEldritchCathedral(w, h, cx, cy, theme, alphaMultiplier, breathPulse, cache)
                 }
                 VaultWallpaperStyle.APOLLO_ANALOG_COCKPIT -> {
-                    drawApolloCockpit(w, h, cx, cy, theme, alphaMultiplier, breathPulse)
+                    drawApolloCockpit(w, h, cx, cy, theme, alphaMultiplier, breathPulse, cache)
                 }
                 VaultWallpaperStyle.NEO_KYOTO_CARBON_KATANA -> {
-                    drawNeoKyotoKatana(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle)
+                    drawNeoKyotoKatana(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle, cache)
                 }
                 VaultWallpaperStyle.WEYLAND_DEEP_SPACE_HUD -> {
-                    drawWeylandDeepSpace(w, h, cx, cy, theme, alphaMultiplier, breathPulse)
+                    drawWeylandDeepSpace(w, h, cx, cy, theme, alphaMultiplier, breathPulse, cache)
                 }
                 VaultWallpaperStyle.SOVEREIGN_ARCHON_CELESTIAL -> {
-                    drawSovereignArchon(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle)
+                    drawSovereignArchon(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle, cache)
                 }
                 VaultWallpaperStyle.SACRED_CYBERSIGIL -> {
-                    drawClassicCybersigil(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle)
+                    drawClassicCybersigil(w, h, cx, cy, theme, alphaMultiplier, breathPulse, orbitAngle, cache)
                 }
             }
+        }
+    }
+}
+
+private class WallpaperDrawCache {
+    val pathA = Path()
+    val pathB = Path()
+    val staticPathA = Path()
+    val staticPathB = Path()
+
+    val stroke1_0 = Stroke(width = 1.0f)
+    val stroke1_2 = Stroke(width = 1.2f)
+    val stroke1_5 = Stroke(width = 1.5f)
+    val stroke1_8 = Stroke(width = 1.8f)
+    val stroke2_0 = Stroke(width = 2.0f)
+    val stroke2_2 = Stroke(width = 2.2f)
+
+    val dashLaurel = Stroke(width = 2.0f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))
+    val dashAcid = Stroke(width = 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 16f), 0f))
+    val dashEldritch = Stroke(width = 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f))
+    val dashApollo = Stroke(width = 1.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f))
+    val dashArchonOuter = Stroke(width = 1.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f))
+    val dashArchonInner = Stroke(width = 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 10f), 0f))
+    val dashClassic = Stroke(width = 1.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 14f), 0f))
+
+    private var cachedW = -1f
+    private var cachedH = -1f
+    private var cachedStyle: VaultWallpaperStyle? = null
+
+    fun ensureSize(w: Float, h: Float, style: VaultWallpaperStyle) {
+        if (w == cachedW && h == cachedH && style == cachedStyle) return
+        cachedW = w
+        cachedH = h
+        cachedStyle = style
+        staticPathA.reset()
+        staticPathB.reset()
+
+        when (style) {
+            VaultWallpaperStyle.WIN95_VAPORWAVE_CRT -> {
+                for (sy in 0 until h.toInt() step 6) {
+                    val fy = sy.toFloat()
+                    staticPathA.moveTo(0f, fy)
+                    staticPathA.lineTo(w, fy)
+                }
+            }
+            VaultWallpaperStyle.APOLLO_ANALOG_COCKPIT -> {
+                for (gx in 0 until w.toInt() step 24) {
+                    val target = if (gx % 120 == 0) staticPathB else staticPathA
+                    val fx = gx.toFloat()
+                    target.moveTo(fx, 0f)
+                    target.lineTo(fx, h)
+                }
+                for (gy in 0 until h.toInt() step 24) {
+                    val target = if (gy % 120 == 0) staticPathB else staticPathA
+                    val fy = gy.toFloat()
+                    target.moveTo(0f, fy)
+                    target.lineTo(w, fy)
+                }
+            }
+            VaultWallpaperStyle.NEO_KYOTO_CARBON_KATANA -> {
+                for (d in -w.toInt() until (w + h).toInt() step 14) {
+                    val fd = d.toFloat()
+                    staticPathA.moveTo(fd, 0f)
+                    staticPathA.lineTo(fd + h, h)
+                }
+            }
+            else -> Unit
         }
     }
 }
@@ -120,7 +202,8 @@ fun VaultThemeWallpaperBackdrop(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawDogeMemeAltar(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float,
+    cache: WallpaperDrawCache
 ) {
     // Golden cosmic aura
     drawCircle(
@@ -136,7 +219,6 @@ private fun DrawScope.drawDogeMemeAltar(
     )
 
     // Classical Roman temple columns on left and right
-    val colStroke = Stroke(width = 1.8f)
     val colColor = theme.secondaryAccent.copy(alpha = 0.22f * alpha)
 
     // Left Column
@@ -158,7 +240,7 @@ private fun DrawScope.drawDogeMemeAltar(
             color = theme.primaryAccent.copy(alpha = 0.35f * alpha),
             radius = laurelRadius,
             center = Offset(cx, cy * 0.65f),
-            style = Stroke(width = 2.0f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f))
+            style = cache.dashLaurel
         )
         // Laurel Leaves Ticks
         for (i in 0 until 12) {
@@ -183,7 +265,8 @@ private fun DrawScope.drawDogeMemeAltar(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawWin95Vaporwave(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float,
+    cache: WallpaperDrawCache
 ) {
     val horizonY = h * 0.55f
 
@@ -222,15 +305,13 @@ private fun DrawScope.drawWin95Vaporwave(
         drawLine(gridColor, Offset(cx, horizonY), Offset(bottomX, h), strokeWidth = 1.3f)
     }
 
-    // 3. CRT Scanlines
+    // 3. CRT Scanlines (single batched path)
     val scanlineColor = Color.Black.copy(alpha = 0.30f * alpha)
-    for (sy in 0 until h.toInt() step 6) {
-        drawLine(scanlineColor, Offset(0f, sy.toFloat()), Offset(w, sy.toFloat()), strokeWidth = 1.0f)
-    }
+    drawPath(cache.staticPathA, scanlineColor, style = cache.stroke1_0)
 
     // 4. Windows 95 Beveled Window Wireframe Floating
     val winColor = theme.primaryAccent.copy(alpha = 0.25f * alpha)
-    drawRect(winColor, Offset(w * 0.15f, h * 0.18f), Size(w * 0.70f, h * 0.22f), style = Stroke(width = 1.8f))
+    drawRect(winColor, Offset(w * 0.15f, h * 0.18f), Size(w * 0.70f, h * 0.22f), style = cache.stroke1_8)
     drawRect(theme.secondaryAccent.copy(alpha = 0.20f * alpha), Offset(w * 0.15f, h * 0.18f), Size(w * 0.70f, 22f))
 }
 
@@ -239,7 +320,8 @@ private fun DrawScope.drawWin95Vaporwave(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawTerraBrasilis(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float,
+    cache: WallpaperDrawCache
 ) {
     // Terracotta warm sun circle
     drawCircle(
@@ -249,13 +331,13 @@ private fun DrawScope.drawTerraBrasilis(
     )
 
     // Sweeping Niemeyer architectural cantilever concrete curve
-    val pathNiemeyer = Path().apply {
-        moveTo(0f, h * 0.40f)
-        cubicTo(w * 0.35f, h * 0.28f, w * 0.65f, h * 0.55f, w, h * 0.42f)
-        lineTo(w, h * 0.52f)
-        cubicTo(w * 0.65f, h * 0.65f, w * 0.35f, h * 0.38f, 0f, h * 0.50f)
-        close()
-    }
+    val pathNiemeyer = cache.pathA
+    pathNiemeyer.reset()
+    pathNiemeyer.moveTo(0f, h * 0.40f)
+    pathNiemeyer.cubicTo(w * 0.35f, h * 0.28f, w * 0.65f, h * 0.55f, w, h * 0.42f)
+    pathNiemeyer.lineTo(w, h * 0.52f)
+    pathNiemeyer.cubicTo(w * 0.65f, h * 0.65f, w * 0.35f, h * 0.38f, 0f, h * 0.50f)
+    pathNiemeyer.close()
     drawPath(
         path = pathNiemeyer,
         color = theme.surfaceColor.copy(alpha = 0.85f * alpha)
@@ -263,19 +345,19 @@ private fun DrawScope.drawTerraBrasilis(
     drawPath(
         path = pathNiemeyer,
         color = theme.primaryAccent.copy(alpha = 0.45f * alpha),
-        style = Stroke(width = 1.8f)
+        style = cache.stroke1_8
     )
 
     // Woodcut Tropical Foliage / Palm & Root Silhouettes
     val leafColor = theme.primaryAccent.copy(alpha = 0.28f * alpha * breath)
-    val rootPath = Path().apply {
-        moveTo(0f, h * 0.85f)
-        quadraticBezierTo(w * 0.25f, h * 0.70f, w * 0.45f, h * 0.88f)
-        quadraticBezierTo(w * 0.65f, h * 0.68f, w, h * 0.82f)
-        lineTo(w, h)
-        lineTo(0f, h)
-        close()
-    }
+    val rootPath = cache.pathB
+    rootPath.reset()
+    rootPath.moveTo(0f, h * 0.85f)
+    rootPath.quadraticBezierTo(w * 0.25f, h * 0.70f, w * 0.45f, h * 0.88f)
+    rootPath.quadraticBezierTo(w * 0.65f, h * 0.68f, w, h * 0.82f)
+    rootPath.lineTo(w, h)
+    rootPath.lineTo(0f, h)
+    rootPath.close()
     drawPath(rootPath, leafColor)
 }
 
@@ -284,7 +366,8 @@ private fun DrawScope.drawTerraBrasilis(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawMonolithNull(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float,
+    cache: WallpaperDrawCache
 ) {
     // Pure 100% OLED Void
     val ringRadius = w * 0.28f
@@ -307,7 +390,7 @@ private fun DrawScope.drawMonolithNull(
         color = theme.textPrimary.copy(alpha = 0.85f * alpha),
         radius = ringRadius,
         center = Offset(cx, cy * 0.72f),
-        style = Stroke(width = 1.0f)
+        style = cache.stroke1_0
     )
 
     // Fine Axis Hairlines (1px)
@@ -321,7 +404,8 @@ private fun DrawScope.drawMonolithNull(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawAcidProtocol(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float,
+    cache: WallpaperDrawCache
 ) {
     // Toxic Gamma Radiation Flare
     drawCircle(
@@ -351,7 +435,7 @@ private fun DrawScope.drawAcidProtocol(
             color = theme.primaryAccent.copy(alpha = 0.40f * alpha),
             radius = radRadius,
             center = Offset(cx, cy * 0.65f),
-            style = Stroke(width = 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 16f), 0f))
+            style = cache.dashAcid
         )
         // 3 Radiation Blades (120 deg apart)
         for (b in 0..2) {
@@ -374,7 +458,8 @@ private fun DrawScope.drawAcidProtocol(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawEldritchCathedral(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float,
+    cache: WallpaperDrawCache
 ) {
     // Blood Red Eclipse Moon
     val moonCenter = Offset(cx, h * 0.26f)
@@ -393,21 +478,21 @@ private fun DrawScope.drawEldritchCathedral(
     drawCircle(theme.primaryAccent.copy(alpha = 0.65f * alpha), radius = moonRadius, center = moonCenter)
 
     // Gothic Pointed Ogival Arch Tracery Silhouette
-    val archPath = Path().apply {
-        moveTo(w * 0.15f, h * 0.90f)
-        lineTo(w * 0.15f, h * 0.48f)
-        cubicTo(w * 0.15f, h * 0.25f, cx, h * 0.15f, cx, h * 0.08f)
-        cubicTo(cx, h * 0.15f, w * 0.85f, h * 0.25f, w * 0.85f, h * 0.48f)
-        lineTo(w * 0.85f, h * 0.90f)
-    }
-    drawPath(archPath, theme.secondaryAccent.copy(alpha = 0.35f * alpha), style = Stroke(width = 2.2f))
+    val archPath = cache.pathA
+    archPath.reset()
+    archPath.moveTo(w * 0.15f, h * 0.90f)
+    archPath.lineTo(w * 0.15f, h * 0.48f)
+    archPath.cubicTo(w * 0.15f, h * 0.25f, cx, h * 0.15f, cx, h * 0.08f)
+    archPath.cubicTo(cx, h * 0.15f, w * 0.85f, h * 0.25f, w * 0.85f, h * 0.48f)
+    archPath.lineTo(w * 0.85f, h * 0.90f)
+    drawPath(archPath, theme.secondaryAccent.copy(alpha = 0.35f * alpha), style = cache.stroke2_2)
 
     // Shattered Rose Window Circle inside arch
     drawCircle(
         color = theme.secondaryAccent.copy(alpha = 0.25f * alpha),
         radius = w * 0.22f,
         center = Offset(cx, h * 0.44f),
-        style = Stroke(width = 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f))
+        style = cache.dashEldritch
     )
 }
 
@@ -416,22 +501,15 @@ private fun DrawScope.drawEldritchCathedral(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawApolloCockpit(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float,
+    cache: WallpaperDrawCache
 ) {
-    // Amber Millimeter Graph Paper Grid
+    // Amber Millimeter Graph Paper Grid (2 batched paths instead of ~150 drawLine calls)
     val fineGridColor = theme.primaryAccent.copy(alpha = 0.12f * alpha)
     val boldGridColor = theme.primaryAccent.copy(alpha = 0.28f * alpha)
 
-    for (gx in 0 until w.toInt() step 24) {
-        val stroke = if (gx % 120 == 0) 1.5f else 0.7f
-        val col = if (gx % 120 == 0) boldGridColor else fineGridColor
-        drawLine(col, Offset(gx.toFloat(), 0f), Offset(gx.toFloat(), h), strokeWidth = stroke)
-    }
-    for (gy in 0 until h.toInt() step 24) {
-        val stroke = if (gy % 120 == 0) 1.5f else 0.7f
-        val col = if (gy % 120 == 0) boldGridColor else fineGridColor
-        drawLine(col, Offset(0f, gy.toFloat()), Offset(w, gy.toFloat()), strokeWidth = stroke)
-    }
+    drawPath(cache.staticPathA, fineGridColor, style = cache.stroke1_0)
+    drawPath(cache.staticPathB, boldGridColor, style = cache.stroke1_5)
 
     // Saturn V Orbital Trajectory Ellipse
     val trajColor = theme.secondaryAccent.copy(alpha = 0.38f * alpha * breath)
@@ -439,7 +517,7 @@ private fun DrawScope.drawApolloCockpit(
         color = trajColor,
         topLeft = Offset(w * 0.10f, h * 0.20f),
         size = Size(w * 0.80f, h * 0.35f),
-        style = Stroke(width = 1.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f))
+        style = cache.dashApollo
     )
 
     // Cockpit Gauge Bezel with Screw Rivets in 4 corners
@@ -455,13 +533,12 @@ private fun DrawScope.drawApolloCockpit(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawNeoKyotoKatana(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float,
+    cache: WallpaperDrawCache
 ) {
-    // Twill Carbon-Fiber Texture Diagonals
+    // Twill Carbon-Fiber Texture Diagonals (single batched path)
     val carbonLine = Color(0xFF22222E).copy(alpha = 0.35f * alpha)
-    for (d in -w.toInt() until (w + h).toInt() step 14) {
-        drawLine(carbonLine, Offset(d.toFloat(), 0f), Offset(d.toFloat() + h, h), strokeWidth = 1.0f)
-    }
+    drawPath(cache.staticPathA, carbonLine, style = cache.stroke1_0)
 
     // Neon Katana Blade Slash Line
     val katanaGlow = theme.primaryAccent.copy(alpha = 0.65f * alpha * breath)
@@ -472,16 +549,16 @@ private fun DrawScope.drawNeoKyotoKatana(
     // Japanese Cyber-Kanji Hexagon Emblem
     val hexRadius = w * 0.22f
     rotate(degrees = orbit * 0.3f, pivot = Offset(cx, cy * 0.55f)) {
-        val hexPath = Path().apply {
-            for (i in 0..5) {
-                val a = (i * 60f) * (PI / 180f).toFloat()
-                val x = cx + cos(a) * hexRadius
-                val y = cy * 0.55f + sin(a) * hexRadius
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
-            close()
+        val hexPath = cache.pathA
+        hexPath.reset()
+        for (i in 0..5) {
+            val a = (i * 60f) * (PI / 180f).toFloat()
+            val x = cx + cos(a) * hexRadius
+            val y = cy * 0.55f + sin(a) * hexRadius
+            if (i == 0) hexPath.moveTo(x, y) else hexPath.lineTo(x, y)
         }
-        drawPath(hexPath, theme.secondaryAccent.copy(alpha = 0.30f * alpha), style = Stroke(width = 2f))
+        hexPath.close()
+        drawPath(hexPath, theme.secondaryAccent.copy(alpha = 0.30f * alpha), style = cache.stroke2_0)
     }
 }
 
@@ -490,20 +567,20 @@ private fun DrawScope.drawNeoKyotoKatana(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawWeylandDeepSpace(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float,
+    cache: WallpaperDrawCache
 ) {
     // Airlock Pressurized Bulkhead Doors Frame
-    val hullStroke = Stroke(width = 2.0f)
     val hullColor = theme.cardBorderColor.copy(alpha = 0.55f * alpha)
 
-    drawRect(hullColor, Offset(w * 0.08f, h * 0.12f), Size(w * 0.84f, h * 0.76f), style = hullStroke)
+    drawRect(hullColor, Offset(w * 0.08f, h * 0.12f), Size(w * 0.84f, h * 0.76f), style = cache.stroke2_0)
     // Chamfered bulkhead corners
     drawLine(theme.secondaryAccent.copy(alpha = 0.6f * alpha), Offset(w * 0.08f, h * 0.18f), Offset(w * 0.14f, h * 0.12f), strokeWidth = 3f)
     drawLine(theme.secondaryAccent.copy(alpha = 0.6f * alpha), Offset(w * 0.92f, h * 0.18f), Offset(w * 0.86f, h * 0.12f), strokeWidth = 3f)
 
     // Technical Vector CRT Telemetry HUD Crosshairs
     val hudColor = theme.primaryAccent.copy(alpha = 0.40f * alpha * breath)
-    drawCircle(hudColor, radius = w * 0.25f, center = Offset(cx, cy * 0.62f), style = Stroke(width = 1.2f))
+    drawCircle(hudColor, radius = w * 0.25f, center = Offset(cx, cy * 0.62f), style = cache.stroke1_2)
     drawLine(hudColor, Offset(cx - w * 0.30f, cy * 0.62f), Offset(cx + w * 0.30f, cy * 0.62f), strokeWidth = 1f)
     drawLine(hudColor, Offset(cx, cy * 0.62f - w * 0.30f), Offset(cx, cy * 0.62f + w * 0.30f), strokeWidth = 1f)
 }
@@ -513,7 +590,8 @@ private fun DrawScope.drawWeylandDeepSpace(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawSovereignArchon(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float,
+    cache: WallpaperDrawCache
 ) {
     // 1. Colossal Golden Starlight Nebula
     drawCircle(
@@ -543,7 +621,7 @@ private fun DrawScope.drawSovereignArchon(
             color = theme.primaryAccent.copy(alpha = 0.55f * alpha),
             radius = outerR,
             center = Offset(cx, cy * 0.58f),
-            style = Stroke(width = 1.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f))
+            style = cache.dashArchonOuter
         )
         // Cardinal Golden Ticks
         for (i in 0..3) {
@@ -561,7 +639,7 @@ private fun DrawScope.drawSovereignArchon(
             color = theme.secondaryAccent.copy(alpha = 0.40f * alpha),
             radius = innerR,
             center = Offset(cx, cy * 0.58f),
-            style = Stroke(width = 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 10f), 0f))
+            style = cache.dashArchonInner
         )
     }
 }
@@ -571,7 +649,8 @@ private fun DrawScope.drawSovereignArchon(
 // ---------------------------------------------------------------------------
 private fun DrawScope.drawClassicCybersigil(
     w: Float, h: Float, cx: Float, cy: Float,
-    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float
+    theme: VaultThemeConfig, alpha: Float, breath: Float, orbit: Float,
+    cache: WallpaperDrawCache
 ) {
     drawCircle(
         brush = Brush.radialGradient(
@@ -589,7 +668,7 @@ private fun DrawScope.drawClassicCybersigil(
             color = theme.primaryAccent.copy(alpha = 0.28f * alpha),
             radius = w * 0.35f,
             center = Offset(cx, cy * 0.55f),
-            style = Stroke(width = 1.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 14f), 0f))
+            style = cache.dashClassic
         )
     }
 }

@@ -10,13 +10,18 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hughdevelopment.player.ui.theme.LocalVaultTheme
@@ -38,22 +43,39 @@ fun AudioVisualizerBars(
     val theme = LocalVaultTheme.current
     val resolvedActiveColor = if (activeColor != Color.Unspecified) activeColor else theme.primaryAccent
     val resolvedSecondaryColor = if (secondaryColor != Color.Unspecified) secondaryColor else theme.secondaryAccent
-    val transition = rememberInfiniteTransition(label = "VisualizerTransition")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "PhaseAnimation"
-    )
+
+    val needsProceduralAnim = isPlaying && fftMagnitudes.isEmpty()
+    val phaseState: State<Float> = if (needsProceduralAnim) {
+        val transition = rememberInfiniteTransition(label = "VisualizerTransition")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(1400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "PhaseAnimation"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
+    val activeBrush = remember(resolvedActiveColor, resolvedSecondaryColor, isPlaying) {
+        if (isPlaying) {
+            Brush.verticalGradient(listOf(resolvedActiveColor, resolvedSecondaryColor))
+        } else {
+            SolidColor(WireframeBorder)
+        }
+    }
+    val slashPath = remember { Path() }
+    val archonHaloStroke = remember { Stroke(width = 1.4f) }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
     ) {
+        val phase = phaseState.value
         val totalWidth = size.width
         val canvasHeight = size.height
         val barSpacing = when (theme.visualizerStyle) {
@@ -91,12 +113,7 @@ fun AudioVisualizerBars(
 
             val barHeight = (canvasHeight * heightFraction).coerceAtLeast(4f)
             val y = canvasHeight - barHeight
-
-            val brush = Brush.verticalGradient(
-                colors = if (isPlaying) listOf(resolvedActiveColor, resolvedSecondaryColor) else listOf(WireframeBorder, WireframeBorder),
-                startY = y,
-                endY = canvasHeight
-            )
+            val brush = activeBrush
 
             when (theme.visualizerStyle) {
                 VaultVisualizerStyle.DOGE_PAWS_BUBBLE -> {
@@ -179,13 +196,12 @@ fun AudioVisualizerBars(
                 VaultVisualizerStyle.KATANA_SLICES -> {
                     // Cyber-samurai diagonal slanted razor blade cuts
                     val slantOffset = 3f
-                    val slashPath = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(x + slantOffset, y)
-                        lineTo(x + barWidth + slantOffset, y)
-                        lineTo(x + barWidth, canvasHeight)
-                        lineTo(x, canvasHeight)
-                        close()
-                    }
+                    slashPath.reset()
+                    slashPath.moveTo(x + slantOffset, y)
+                    slashPath.lineTo(x + barWidth + slantOffset, y)
+                    slashPath.lineTo(x + barWidth, canvasHeight)
+                    slashPath.lineTo(x, canvasHeight)
+                    slashPath.close()
                     drawPath(slashPath, brush)
                     if (isPlaying) {
                         // Razor sharp blade edge glow
@@ -211,7 +227,7 @@ fun AudioVisualizerBars(
                             color = resolvedActiveColor,
                             topLeft = Offset(x - 2f, y - 5f),
                             size = Size(barWidth + 4f, 3.5f),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4f)
+                            style = archonHaloStroke
                         )
                     }
                 }

@@ -226,7 +226,9 @@ fun LibraryScreen(
                         )
                     }
 
-                    val selectedSongsList = filteredSongs.filter { selectedSongIds.contains(it.id) }
+                    val selectedSongsList = remember(filteredSongs, selectedSongIds) {
+                        filteredSongs.filter { selectedSongIds.contains(it.id) }
+                    }
 
                     // Play Next (Tocar a seguir)
                     IconButton(
@@ -858,7 +860,10 @@ private fun AddToPlaylistDialog(
                             .height(260.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(playlists.size) { index ->
+                        items(
+                            count = playlists.size,
+                            key = { index -> playlists[index].id }
+                        ) { index ->
                             val pl = playlists[index]
                             val plColor = remember(pl.colorHex) {
                                 try {

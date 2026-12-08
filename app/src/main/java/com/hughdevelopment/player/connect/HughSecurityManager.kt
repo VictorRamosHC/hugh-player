@@ -9,13 +9,14 @@ import java.security.MessageDigest
 object HughSecurityManager {
 
     /**
-     * Validates if the calling UID belongs to an approved package (NIGHT//CITY or AETHER VAULT).
+     * Validates if the calling UID belongs to an approved package (NIGHT//CITY or AETHER VAULT)
+     * with a matching signing certificate fingerprint.
      */
     fun validateCallingPackage(context: Context, callingUid: Int): String? {
         val pm = context.packageManager
         val packages = pm.getPackagesForUid(callingUid) ?: return null
         for (pkg in packages) {
-            if (HughConnectContract.ALLOWED_PACKAGES.contains(pkg)) {
+            if (isPackageAuthorized(context, pkg)) {
                 return pkg
             }
         }
@@ -23,21 +24,16 @@ object HughSecurityManager {
     }
 
     /**
-     * Validates signature compatibility when both apps share the same signature (signature protectionLevel).
-     * If certificates differ (e.g. debug.keystore vs hugh_vault.keystore in dev), evaluates if
-     * package verification and strict IPC matching are satisfied.
+     * Validates that the package is in the ecosystem allowlist and shares the exact same
+     * signing certificate SHA-256 fingerprint as this application.
      */
     fun isPackageAuthorized(context: Context, packageName: String): Boolean {
         if (!HughConnectContract.ALLOWED_PACKAGES.contains(packageName)) {
             return false
         }
-        return try {
-            val pm = context.packageManager
-            pm.getPackageInfo(packageName, 0)
-            true
-        } catch (e: PackageManager.NameNotFoundException) {
-            false
-        }
+        val ownFingerprint = getPackageCertificateFingerprint(context, context.packageName) ?: return false
+        val targetFingerprint = getPackageCertificateFingerprint(context, packageName) ?: return false
+        return ownFingerprint.equals(targetFingerprint, ignoreCase = true)
     }
 
     /**

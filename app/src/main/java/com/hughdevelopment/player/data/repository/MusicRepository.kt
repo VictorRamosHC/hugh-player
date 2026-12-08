@@ -111,12 +111,12 @@ class MusicRepository(
             title = song.title,
             artist = song.artist
         )
-        val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         dailyListeningDao.recordDailyListening(todayKey, addedSeconds = 0L, isNewSongPlay = true)
     }
 
     suspend fun recordSongThreshold(song: Song) {
-        val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         dailyListeningDao.recordDailyListening(todayKey, addedSeconds = 0L, isNewSongPlay = true)
     }
 
@@ -134,7 +134,7 @@ class MusicRepository(
             )
 
             // Record to Daily Listening for Duolingo Streak Tracking
-            val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+            val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val prevRecord = dailyListeningDao.getRecordForDate(todayKey)
             val wasAlreadyValid = prevRecord?.hasValidStreakDay == true
 
@@ -166,11 +166,23 @@ class MusicRepository(
     }
 
     suspend fun hideSongs(songsToHide: List<Song>) {
+        if (songsToHide.isEmpty()) return
         val newOverrides = _hiddenOverrides.value.toMutableMap()
+        val entities = ArrayList<StatsEntity>(songsToHide.size)
         for (song in songsToHide) {
             newOverrides[song.id] = true
-            statsDao.setSongHidden(song.id, song.title, song.artist, true)
+            entities.add(
+                StatsEntity(
+                    songId = song.id,
+                    title = song.title,
+                    artist = song.artist,
+                    playCount = 0,
+                    totalSecondsListened = 0L,
+                    isHidden = true
+                )
+            )
         }
+        statsDao.setSongsHidden(entities)
         _hiddenOverrides.value = newOverrides
     }
 
@@ -208,7 +220,7 @@ class MusicRepository(
 
     private fun computeStreakFromRecords(records: List<DailyListeningEntity>): Int {
         val validDateSet = records.filter { it.hasValidStreakDay }.map { it.dateKey }.toSet()
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val cal = Calendar.getInstance()
 
         val todayKey = sdf.format(cal.time)
@@ -268,7 +280,7 @@ class MusicRepository(
             val activeDaysCount = dailyRecords.count { it.hasValidStreakDay }
             val dailyMap = dailyRecords.associateBy { it.dateKey }
 
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val todayKey = sdf.format(Date())
             val isTodayCompleted = dailyMap[todayKey]?.hasValidStreakDay == true
 
@@ -418,6 +430,7 @@ class MusicRepository(
         )
 
         val addedCounts = mutableMapOf<String, Int>()
+        val refs = ArrayList<PlaylistSongCrossRef>(allSongs.size)
 
         for (song in allSongs) {
             val lowerTitle = song.title.lowercase()
@@ -444,9 +457,13 @@ class MusicRepository(
 
             val targetPlaylistId = playlistIdMap[targetCategory]
             if (targetPlaylistId != null) {
-                playlistDao.insertSongCrossRef(PlaylistSongCrossRef(targetPlaylistId, song.id))
+                refs.add(PlaylistSongCrossRef(targetPlaylistId, song.id))
                 addedCounts[targetCategory] = (addedCounts[targetCategory] ?: 0) + 1
             }
+        }
+
+        if (refs.isNotEmpty()) {
+            playlistDao.insertSongCrossRefs(refs)
         }
 
         return addedCounts

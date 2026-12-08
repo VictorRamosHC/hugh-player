@@ -76,19 +76,20 @@ class ShareOverlayActivity : ComponentActivity() {
                     onDismiss = { finish() },
                     onConfirmDownload = { url ->
                         try {
-                            app?.downloadManager?.enqueueDownload(
-                                url = url,
-                                onStarted = {
-                                    Toast.makeText(this@ShareOverlayActivity, "Ingestão iniciada no Vault!", Toast.LENGTH_SHORT).show()
-                                },
-                                onError = { err ->
-                                    Toast.makeText(this@ShareOverlayActivity, "Erro: $err", Toast.LENGTH_LONG).show()
-                                }
-                            )
-                            // Tenta iniciar serviço de notificação em background de forma segura
                             try {
                                 DownloadService.startDownload(this@ShareOverlayActivity, url)
-                            } catch (_: Exception) {}
+                                Toast.makeText(this@ShareOverlayActivity, "Ingestão iniciada no Vault!", Toast.LENGTH_SHORT).show()
+                            } catch (_: Exception) {
+                                app?.downloadManager?.enqueueDownload(
+                                    url = url,
+                                    onStarted = {
+                                        Toast.makeText(this@ShareOverlayActivity, "Ingestão iniciada no Vault!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onError = { err ->
+                                        Toast.makeText(this@ShareOverlayActivity, "Erro: $err", Toast.LENGTH_LONG).show()
+                                    }
+                                )
+                            }
                         } catch (e: Exception) {
                             Toast.makeText(this@ShareOverlayActivity, "Falha ao enfileirar: ${e.message}", Toast.LENGTH_SHORT).show()
                         }

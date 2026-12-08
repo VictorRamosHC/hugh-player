@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,9 @@ import com.hughdevelopment.player.ui.theme.SpecularGlassRimTop
 import com.hughdevelopment.player.ui.theme.VaultThemes
 import com.hughdevelopment.player.ui.theme.VoidBlack
 import com.hughdevelopment.player.ui.theme.WireframeBorder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -106,6 +110,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val currentTheme = LocalVaultTheme.current
+    val coroutineScope = rememberCoroutineScope()
     var exportStatusText by remember { mutableStateOf<String?>(null) }
     var backupStatusText by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
@@ -114,17 +119,20 @@ fun SettingsScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                val inputStream = context.contentResolver.openInputStream(uri)
-                val jsonString = inputStream?.bufferedReader()?.use { it.readText() } ?: ""
-                if (jsonString.isNotBlank()) {
-                    onImportBackup(jsonString) { result ->
-                        backupStatusText = result.message
-                        Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+            coroutineScope.launch {
+                try {
+                    val jsonString = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                     }
+                    if (jsonString.isNotBlank()) {
+                        onImportBackup(jsonString) { result ->
+                            backupStatusText = result.message
+                            Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Erro ao carregar backup: ${e.message}", Toast.LENGTH_LONG).show()
                 }
-            } catch (e: Exception) {
-                Toast.makeText(context, "Erro ao carregar backup: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }

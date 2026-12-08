@@ -20,11 +20,22 @@ import com.hughdevelopment.player.hermes.HermesVoiceManager
 import com.hughdevelopment.player.service.MusicPlayerController
 import com.hughdevelopment.player.ui.theme.VaultFontCategory
 import com.hughdevelopment.player.ui.theme.VaultLayoutShape
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -84,27 +95,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     // Dynamic reactive sorted playlist based on user settings (Recent, Size, Most Played, Favorites, A-Z)
+    @OptIn(ExperimentalCoroutinesApi::class)
     val sortedSongs: StateFlow<List<Song>> = combine(
         songs,
-        listeningOverview,
-        settings
-    ) { songList, overview, set ->
-        when (set.sortOrder) {
-            SortOrder.DEFAULT -> songList.sortedBy { it.title.lowercase() }
-            SortOrder.DATE_ADDED_DESC -> songList.sortedByDescending { it.dateAdded }
-            SortOrder.SIZE_DESC -> songList.sortedByDescending { it.sizeBytes }
-            SortOrder.MOST_PLAYED -> {
+        settings.map { it.sortOrder }.distinctUntilChanged()
+    ) { songList, sortOrder ->
+        songList to sortOrder
+    }.flatMapLatest { (songList, sortOrder) ->
+        if (sortOrder == SortOrder.MOST_PLAYED) {
+            listeningOverview.map { overview ->
                 val listeningTimes = overview.topSongs.associate { it.songId to it.totalSecondsListened }
                 songList.sortedWith(
                     compareByDescending<Song> { listeningTimes[it.id] ?: 0L }
                         .thenByDescending { it.durationMs }
                 )
             }
-            SortOrder.FAVORITES_FIRST -> songList.sortedWith(
-                compareByDescending<Song> { it.isFavorite }.thenBy { it.title.lowercase() }
+        } else {
+            flowOf(
+                when (sortOrder) {
+                    SortOrder.DEFAULT -> songList.sortedBy { it.title.lowercase() }
+                    SortOrder.DATE_ADDED_DESC -> songList.sortedByDescending { it.dateAdded }
+                    SortOrder.SIZE_DESC -> songList.sortedByDescending { it.sizeBytes }
+                    SortOrder.FAVORITES_FIRST -> songList.sortedWith(
+                        compareByDescending<Song> { it.isFavorite }.thenBy { it.title.lowercase() }
+                    )
+                    SortOrder.MOST_PLAYED -> songList
+                }
             )
         }
-    }.stateIn(
+    }
+    .flowOn(Dispatchers.Default)
+    .stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = emptyList()
@@ -154,14 +175,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     init {
         playerController.initialize()
         viewModelScope.launch {
-            currentPlayingSong.collect { song ->
-                if (song != null) {
-                    val points = WaveformExtractor.getWaveformForSong(song, database)
-                    _currentWaveformPoints.value = points
-                } else {
-                    _currentWaveformPoints.value = emptyList()
+            currentPlayingSong
+                .distinctUntilChangedBy { it?.id }
+                .collect { song ->
+                    if (song != null) {
+                        val points = WaveformExtractor.getWaveformForSong(song, database)
+                        _currentWaveformPoints.value = points
+                    } else {
+                        _currentWaveformPoints.value = emptyList()
+                    }
                 }
-            }
         }
         viewModelScope.launch {
             settingsManager.settings.collect { s ->
@@ -172,15 +195,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
         // Auto-restore last playback session seamlessly once library songs are indexed
         viewModelScope.launch {
-            songs.collect { songList ->
-                if (songList.isNotEmpty() && playerController.currentSong.value == null) {
-                    val lastSongId = settingsManager.getLastPlayedSongId()
-                    if (lastSongId != null) {
-                        val lastSong = songList.find { it.id == lastSongId }
-                        if (lastSong != null) {
-                            val lastPos = settingsManager.getLastPlayedPositionMs()
-                            playerController.restoreLastPlayedSession(lastSong, lastPos, songList)
-                        }
+            val songList = songs.first { it.isNotEmpty() }
+            if (playerController.currentSong.value == null) {
+                val lastSongId = settingsManager.getLastPlayedSongId()
+                if (lastSongId != null) {
+                    val lastSong = songList.find { it.id == lastSongId }
+                    if (lastSong != null) {
+                        val lastPos = settingsManager.getLastPlayedPositionMs()
+                        playerController.restoreLastPlayedSession(lastSong, lastPos, songList)
                     }
                 }
             }
@@ -375,6 +397,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Audio DSP Equalizer Controls ---
+    private val eqBandPersistJobs = mutableMapOf<Int, Job>()
+    private var eqBandsPersistJob: Job? = null
+    private var bassPersistJob: Job? = null
+
     fun setEqualizerEnabled(enabled: Boolean) {
         playerController.setEqualizerEnabled(enabled)
         settingsManager.setEqualizerEnabled(enabled)
@@ -387,17 +413,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEqualizerBandLevel(bandIndex: Int, levelMillibels: Int) {
         playerController.setEqualizerBandLevel(bandIndex, levelMillibels)
-        settingsManager.setEqualizerBandLevel(bandIndex, levelMillibels)
+        eqBandPersistJobs[bandIndex]?.cancel()
+        eqBandPersistJobs[bandIndex] = viewModelScope.launch {
+            delay(250L)
+            settingsManager.setEqualizerBandLevel(bandIndex, levelMillibels)
+        }
     }
 
     fun setEqualizerBandLevels(levels: List<Int>) {
         playerController.setEqualizerBandLevels(levels)
-        settingsManager.setEqualizerBandLevels(levels)
+        eqBandsPersistJob?.cancel()
+        eqBandsPersistJob = viewModelScope.launch {
+            delay(250L)
+            settingsManager.setEqualizerBandLevels(levels)
+        }
     }
 
     fun setBassBoostStrength(strength: Int) {
         playerController.setBassBoostStrength(strength)
-        settingsManager.setBassBoostStrength(strength)
+        bassPersistJob?.cancel()
+        bassPersistJob = viewModelScope.launch {
+            delay(250L)
+            settingsManager.setBassBoostStrength(strength)
+        }
     }
 
     // --- Settings & Telemetry Format ---

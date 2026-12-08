@@ -28,6 +28,7 @@ class DownloadService : Service() {
     private var observeJob: Job? = null
     private lateinit var downloadManager: DownloadManager
     private lateinit var notificationManager: NotificationManager
+    private var hasObservedActiveDownload = false
 
     override fun onCreate() {
         super.onCreate()
@@ -41,10 +42,12 @@ class DownloadService : Service() {
             downloadManager.liveStates.collect { states ->
                 val activeDownloads = states.values.filter { it.status == "DOWNLOADING" }
                 if (activeDownloads.isNotEmpty()) {
+                    hasObservedActiveDownload = true
                     val current = activeDownloads.first()
                     val notification = buildDownloadNotification(current)
                     startForeground(NOTIFICATION_ID, notification)
-                } else {
+                } else if (hasObservedActiveDownload) {
+                    hasObservedActiveDownload = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -62,7 +65,18 @@ class DownloadService : Service() {
                 if (!url.isNullOrBlank()) {
                     val initialNotification = buildInitialNotification()
                     startForeground(NOTIFICATION_ID, initialNotification)
-                    downloadManager.enqueueDownload(url)
+                    downloadManager.enqueueDownload(
+                        url = url,
+                        onError = {
+                            if (downloadManager.liveStates.value.values.none { it.status == "DOWNLOADING" }) {
+                                stopForeground(STOP_FOREGROUND_REMOVE)
+                                stopSelf()
+                            }
+                        }
+                    )
+                } else if (downloadManager.liveStates.value.values.none { it.status == "DOWNLOADING" }) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
             }
             ACTION_CANCEL_DOWNLOAD -> {

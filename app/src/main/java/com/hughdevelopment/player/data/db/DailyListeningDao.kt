@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -30,6 +31,7 @@ interface DailyListeningDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(record: DailyListeningEntity)
 
+    @Transaction
     suspend fun recordDailyListening(dateKey: String, addedSeconds: Long, isNewSongPlay: Boolean = false) {
         if (addedSeconds <= 0 && !isNewSongPlay) return
         val existing = getRecordForDate(dateKey)

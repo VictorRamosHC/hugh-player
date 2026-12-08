@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -48,6 +49,7 @@ interface StatsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(stats: StatsEntity)
 
+    @Transaction
     suspend fun recordTrackStarted(songId: Long, title: String, artist: String) {
         val existing = getStatsForSong(songId)
         if (existing == null) {
@@ -71,6 +73,7 @@ interface StatsDao {
         }
     }
 
+    @Transaction
     suspend fun addSecondsListened(songId: Long, title: String, artist: String, seconds: Long) {
         if (seconds <= 0) return
         val existing = getStatsForSong(songId)
@@ -94,6 +97,7 @@ interface StatsDao {
         }
     }
 
+    @Transaction
     suspend fun setSongHidden(songId: Long, title: String, artist: String, isHidden: Boolean) {
         val existing = getStatsForSong(songId)
         if (existing == null) {
@@ -112,6 +116,17 @@ interface StatsDao {
         }
     }
 
+    @Transaction
+    suspend fun setSongsHidden(songs: List<StatsEntity>) {
+        if (songs.isEmpty()) return
+        val existingMap = getAllStatsList().associateBy { it.songId }
+        for (input in songs) {
+            val existing = existingMap[input.songId]
+            insertOrUpdate(existing?.copy(isHidden = input.isHidden) ?: input)
+        }
+    }
+
+    @Transaction
     suspend fun toggleFavorite(songId: Long, title: String, artist: String): Boolean {
         val existing = getStatsForSong(songId)
         return if (existing == null) {

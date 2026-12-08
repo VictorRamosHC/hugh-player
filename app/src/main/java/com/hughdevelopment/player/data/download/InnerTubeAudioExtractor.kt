@@ -121,20 +121,22 @@ sealed class AetherJson {
     object Null : AetherJson()
 
     companion object {
+        private const val MAX_DEPTH = 512
+
         fun parse(input: String): AetherJson {
             val parser = Parser(input)
-            return parser.parseValue()
+            return parser.parseValue(0)
         }
 
         private class Parser(private val src: String) {
             private var pos = 0
 
-            fun parseValue(): AetherJson {
+            fun parseValue(depth: Int = 0): AetherJson {
                 skipWhitespace()
-                if (pos >= src.length) return Null
+                if (pos >= src.length || depth >= MAX_DEPTH) return Null
                 return when (src[pos]) {
-                    '{' -> parseObject()
-                    '[' -> parseArray()
+                    '{' -> parseObject(depth)
+                    '[' -> parseArray(depth)
                     '"' -> Str(parseString())
                     't', 'f' -> parseBoolean()
                     'n' -> parseNull()
@@ -142,7 +144,7 @@ sealed class AetherJson {
                 }
             }
 
-            private fun parseObject(): Obj {
+            private fun parseObject(depth: Int): Obj {
                 consume('{')
                 val map = mutableMapOf<String, AetherJson>()
                 skipWhitespace()
@@ -156,7 +158,7 @@ sealed class AetherJson {
                     val key = parseString()
                     skipWhitespace()
                     consume(':')
-                    val value = parseValue()
+                    val value = parseValue(depth + 1)
                     map[key] = value
                     skipWhitespace()
                     if (pos < src.length && src[pos] == ',') {
@@ -171,7 +173,7 @@ sealed class AetherJson {
                 return Obj(map)
             }
 
-            private fun parseArray(): Arr {
+            private fun parseArray(depth: Int): Arr {
                 consume('[')
                 val list = mutableListOf<AetherJson>()
                 skipWhitespace()
@@ -181,7 +183,7 @@ sealed class AetherJson {
                 }
                 while (pos < src.length) {
                     skipWhitespace()
-                    val value = parseValue()
+                    val value = parseValue(depth + 1)
                     list.add(value)
                     skipWhitespace()
                     if (pos < src.length && src[pos] == ',') {
@@ -215,8 +217,14 @@ sealed class AetherJson {
                             'u' -> {
                                 if (pos + 4 <= src.length) {
                                     val hex = src.substring(pos, pos + 4)
-                                    pos += 4
-                                    sb.append(hex.toInt(16).toChar())
+                                    if (hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                                        pos += 4
+                                        sb.append(hex.toInt(16).toChar())
+                                    } else {
+                                        sb.append("\\u")
+                                    }
+                                } else {
+                                    sb.append("\\u")
                                 }
                             }
                             else -> sb.append(esc)
@@ -332,20 +340,21 @@ object InnerTubeAudioExtractor : AudioStreamExtractor {
             requestBuilder.header("X-YouTube-Client-Version", clientVersion)
         }
 
-        val response = HughDownloader.okHttpClient.newCall(requestBuilder.build()).execute()
-        if (!response.isSuccessful) {
-            throw IllegalStateException("InnerTube HTTP error: ${response.code} ${response.message}")
+        HughDownloader.okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("InnerTube HTTP error: ${response.code} ${response.message}")
+            }
+
+            val bodyString = response.body?.string().orEmpty()
+            if (bodyString.isBlank()) {
+                throw IllegalStateException("InnerTube empty response body")
+            }
+
+            val json = AetherJson.parse(bodyString) as? AetherJson.Obj
+                ?: throw IllegalStateException("Failed to parse InnerTube JSON response")
+
+            return parsePlayerResponse(videoId, json, if (isIos) "INNERTUBE_IOS" else "INNERTUBE_ANDROID")
         }
-
-        val bodyString = response.body?.string().orEmpty()
-        if (bodyString.isBlank()) {
-            throw IllegalStateException("InnerTube empty response body")
-        }
-
-        val json = AetherJson.parse(bodyString) as? AetherJson.Obj
-            ?: throw IllegalStateException("Failed to parse InnerTube JSON response")
-
-        return parsePlayerResponse(videoId, json, if (isIos) "INNERTUBE_IOS" else "INNERTUBE_ANDROID")
     }
 
     private fun buildPayload(videoId: String, clientName: String, clientVersion: String, isIos: Boolean): String {

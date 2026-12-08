@@ -62,7 +62,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -102,13 +106,14 @@ import com.hughdevelopment.player.ui.theme.SigilWhite
 import com.hughdevelopment.player.ui.theme.SpecularGlassRimTop
 import com.hughdevelopment.player.ui.theme.VoidBlack
 import com.hughdevelopment.player.ui.theme.WireframeBorder
+import kotlinx.coroutines.flow.StateFlow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpandedPlayerSheet(
     song: Song,
     isPlaying: Boolean,
-    currentPositionMs: Long,
+    playbackPositionMsFlow: StateFlow<Long>,
     durationMs: Long,
     isShuffleEnabled: Boolean,
     repeatMode: Int,
@@ -126,19 +131,20 @@ fun ExpandedPlayerSheet(
     onOpenQueue: () -> Unit = {},
     onOpenEqualizer: () -> Unit = {},
     waveformPoints: List<Float> = emptyList(),
-    fftMagnitudes: List<Float> = emptyList()
+    fftMagnitudesFlow: StateFlow<List<Float>>
 ) {
     val theme = LocalVaultTheme.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // Local drag state to eliminate seeking stutter/lag completely
-    var draggingProgress by remember { mutableStateOf<Float?>(null) }
-
-    val effectiveProgress = draggingProgress ?: if (durationMs > 0) {
-        (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    val displayedPositionMs = draggingProgress?.let { (it * durationMs).toLong() } ?: currentPositionMs
+    val trackFormatExt = remember(song.dataPath) {
+        song.dataPath.substringAfterLast('.', "").uppercase().ifBlank { "AUDIO" }
+    }
+    val trackFormatBadge = remember(song.dataPath, song.sizeBytes, song.durationMs) {
+        val bitrateKbps = if (song.durationMs > 0L && song.sizeBytes > 0L) {
+            ((song.sizeBytes * 8L) / song.durationMs).toInt()
+        } else 0
+        if (bitrateKbps > 0) "$trackFormatExt • ${bitrateKbps}kbps" else trackFormatExt
+    }
 
     // Lyrics State & Discovery
     val lyricsRepository = remember { LyricsRepository.default }
@@ -146,34 +152,41 @@ fun ExpandedPlayerSheet(
     var lyrics by remember(song.id, song.dataPath) { mutableStateOf<List<LrcLine>?>(null) }
     var hasLoadedLyrics by remember(song.id, song.dataPath) { mutableStateOf(false) }
 
-    val auraTransition = rememberInfiniteTransition(label = "AltarAuraTransition")
-    val auraScale by auraTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "AuraScale"
-    )
-    val auraAlpha by auraTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "AuraAlpha"
-    )
-    val haloOrbitAngle by auraTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(28000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "HaloOrbitAngle"
-    )
+    val (auraScaleState, auraAlphaState) = rememberAuraStates(isPlaying = isPlaying)
+    val haloOrbitAngleState = rememberHaloOrbitAngleState(isActive = isPlaying && !showLyrics)
+
+    val topLeftAuraBrush = remember(theme.primaryAccent, theme.accentGlow) {
+        Brush.radialGradient(
+            colors = listOf(
+                theme.primaryAccent.copy(alpha = 0.40f),
+                theme.accentGlow.copy(alpha = 0.20f),
+                Color.Transparent
+            )
+        )
+    }
+    val midRightAuraBrush = remember(theme.secondaryAccent) {
+        Brush.radialGradient(
+            colors = listOf(
+                theme.secondaryAccent.copy(alpha = 0.30f),
+                Color.Transparent
+            )
+        )
+    }
+    val altarHaloBrush = remember(theme.accentGlow, theme.primaryAccent) {
+        Brush.radialGradient(
+            colors = listOf(
+                theme.accentGlow,
+                theme.primaryAccent.copy(alpha = 0.45f),
+                Color.Transparent
+            )
+        )
+    }
+    val astrolabeStroke = remember {
+        Stroke(
+            width = 1.2f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 14f), 0f)
+        )
+    }
 
     LaunchedEffect(song.id, song.dataPath) {
         hasLoadedLyrics = false
@@ -204,17 +217,17 @@ fun ExpandedPlayerSheet(
                 modifier = Modifier
                     .size(360.dp)
                     .offset(x = (-80).dp, y = (-80).dp)
-                    .scale(auraScale)
-                    .background(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                theme.primaryAccent.copy(alpha = auraAlpha * 0.40f),
-                                theme.accentGlow.copy(alpha = auraAlpha * 0.20f),
-                                Color.Transparent
-                            )
-                        ),
-                        shape = CircleShape
-                    )
+                    .graphicsLayer {
+                        val s = auraScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .drawBehind {
+                        drawCircle(
+                            brush = topLeftAuraBrush,
+                            alpha = auraAlphaState.value
+                        )
+                    }
             )
 
             // 2. Secondary Luminous Ambient Aura (Mid-Right secondary radiant cloud)
@@ -223,16 +236,17 @@ fun ExpandedPlayerSheet(
                     .size(300.dp)
                     .align(Alignment.CenterEnd)
                     .offset(x = 60.dp, y = 70.dp)
-                    .scale(auraScale)
-                    .background(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                theme.secondaryAccent.copy(alpha = auraAlpha * 0.30f),
-                                Color.Transparent
-                            )
-                        ),
-                        shape = CircleShape
-                    )
+                    .graphicsLayer {
+                        val s = auraScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .drawBehind {
+                        drawCircle(
+                            brush = midRightAuraBrush,
+                            alpha = auraAlphaState.value
+                        )
+                    }
             )
 
             // 3. Cybernetic Precision Corner & Astrolabe Sigils
@@ -350,35 +364,31 @@ fun ExpandedPlayerSheet(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .scale(auraScale)
-                                    .background(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                theme.accentGlow.copy(alpha = auraAlpha),
-                                                theme.primaryAccent.copy(alpha = auraAlpha * 0.45f),
-                                                Color.Transparent
-                                            )
-                                        ),
-                                        shape = CircleShape
-                                    )
+                                    .graphicsLayer {
+                                        val s = auraScaleState.value
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .drawBehind {
+                                        drawCircle(
+                                            brush = altarHaloBrush,
+                                            alpha = auraAlphaState.value
+                                        )
+                                    }
                             )
 
                             // 2. Rotating Celestial Astrolabe Ring Behind Cover
                             Canvas(modifier = Modifier.fillMaxSize(1.08f)) {
                                 val w = size.width
-                                val h = size.height
-                                val center = Offset(w / 2f, h / 2f)
+                                val center = Offset(w / 2f, size.height / 2f)
                                 val outerR = w * 0.47f
 
-                                rotate(degrees = if (isPlaying) haloOrbitAngle else 0f, pivot = center) {
+                                rotate(degrees = haloOrbitAngleState.value, pivot = center) {
                                     drawCircle(
                                         color = theme.primaryAccent.copy(alpha = 0.35f),
                                         radius = outerR,
                                         center = center,
-                                        style = Stroke(
-                                            width = 1.2f,
-                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 14f), 0f)
-                                        )
+                                        style = astrolabeStroke
                                     )
                                 }
                             }
@@ -421,7 +431,7 @@ fun ExpandedPlayerSheet(
                                         .padding(horizontal = 7.dp, vertical = 2.5.dp)
                                 ) {
                                     Text(
-                                        text = "FLAC 96kHz / 24-BIT",
+                                        text = trackFormatBadge,
                                         color = SigilSilver,
                                         fontSize = 8.5.sp,
                                         fontFamily = FontFamily.Monospace,
@@ -488,7 +498,7 @@ fun ExpandedPlayerSheet(
                                 // Real-Time Synchronized Lyrics View (R2)
                                 SynchronizedLyricsList(
                                     lines = currentLyrics,
-                                    currentPositionMs = currentPositionMs,
+                                    playbackPositionMsFlow = playbackPositionMsFlow,
                                     onSeekTo = onSeekTo,
                                     onDismiss = { showLyrics = false }
                                 )
@@ -537,14 +547,12 @@ fun ExpandedPlayerSheet(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Real-time Procedural Audio Visualizer Spectrum Bars (Theme-Adaptive & Hardware FFT DSP)
-                AudioVisualizerBars(
+                AudioVisualizerLeaf(
                     isPlaying = isPlaying,
-                    fftMagnitudes = fftMagnitudes,
+                    fftMagnitudesFlow = fftMagnitudesFlow,
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .padding(horizontal = 8.dp),
-                    barCount = 30,
-                    height = 32.dp,
                     activeColor = theme.primaryAccent,
                     secondaryColor = theme.secondaryAccent
                 )
@@ -552,11 +560,12 @@ fun ExpandedPlayerSheet(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Real-time 42-Band Waveform Scrubber with interactive tactile Seeking
-                WaveformScrubber(
+                WaveformScrubberLeaf(
                     points = waveformPoints,
-                    currentPositionMs = displayedPositionMs,
+                    playbackPositionMsFlow = playbackPositionMsFlow,
                     durationMs = durationMs,
                     onSeekTo = onSeekTo,
+                    formatLabel = trackFormatExt,
                     modifier = Modifier
                         .fillMaxWidth(0.96f)
                         .padding(horizontal = 4.dp)
@@ -652,12 +661,99 @@ fun ExpandedPlayerSheet(
  * Real-time synchronized scrolling lyrics list with active line highlight and tap-to-seek.
  */
 @Composable
+private fun rememberAuraStates(isPlaying: Boolean): Pair<State<Float>, State<Float>> {
+    return if (isPlaying) {
+        val auraTransition = rememberInfiniteTransition(label = "AltarAuraTransition")
+        val auraScale = auraTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(4500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "AuraScale"
+        )
+        val auraAlpha = auraTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.65f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(4500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "AuraAlpha"
+        )
+        auraScale to auraAlpha
+    } else {
+        remember { mutableFloatStateOf(1.0f) } to remember { mutableFloatStateOf(0.35f) }
+    }
+}
+
+@Composable
+private fun rememberHaloOrbitAngleState(isActive: Boolean): State<Float> {
+    return if (isActive) {
+        val transition = rememberInfiniteTransition(label = "HaloOrbitTransition")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(28000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "HaloOrbitAngle"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+}
+
+@Composable
+private fun AudioVisualizerLeaf(
+    isPlaying: Boolean,
+    fftMagnitudesFlow: StateFlow<List<Float>>,
+    modifier: Modifier = Modifier,
+    activeColor: Color,
+    secondaryColor: Color
+) {
+    val fftMagnitudes by fftMagnitudesFlow.collectAsState()
+    AudioVisualizerBars(
+        isPlaying = isPlaying,
+        fftMagnitudes = fftMagnitudes,
+        modifier = modifier,
+        barCount = 30,
+        height = 32.dp,
+        activeColor = activeColor,
+        secondaryColor = secondaryColor
+    )
+}
+
+@Composable
+private fun WaveformScrubberLeaf(
+    points: List<Float>,
+    playbackPositionMsFlow: StateFlow<Long>,
+    durationMs: Long,
+    onSeekTo: (Long) -> Unit,
+    formatLabel: String,
+    modifier: Modifier = Modifier
+) {
+    val currentPositionMs by playbackPositionMsFlow.collectAsState()
+    WaveformScrubber(
+        points = points,
+        currentPositionMs = currentPositionMs,
+        durationMs = durationMs,
+        onSeekTo = onSeekTo,
+        modifier = modifier,
+        formatLabel = formatLabel
+    )
+}
+
+@Composable
 private fun SynchronizedLyricsList(
     lines: List<LrcLine>,
-    currentPositionMs: Long,
+    playbackPositionMsFlow: StateFlow<Long>,
     onSeekTo: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val currentPositionMs by playbackPositionMsFlow.collectAsState()
     val listState = rememberLazyListState()
 
     // Real-time active line index
@@ -683,7 +779,10 @@ private fun SynchronizedLyricsList(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            itemsIndexed(lines) { index, line ->
+            itemsIndexed(
+                items = lines,
+                key = { index, line -> "${index}_${line.timeMs}" }
+            ) { index, line ->
                 val isActive = (index == activeLineIndex)
                 SynchronizedLyricItem(
                     line = line,

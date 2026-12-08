@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -76,12 +78,25 @@ fun QueueBottomSheet(
 
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val itemHeightPx = with(density) { (56.dp + 6.dp).toPx() }
+    val itemSpacingPx = with(density) { 6.dp.toPx() }
+    var measuredItemHeightPx by remember { mutableFloatStateOf(with(density) { (56.dp + 6.dp).toPx() }) }
     val currentQueueSize by rememberUpdatedState(queue.size)
     val currentOnMoveItem by rememberUpdatedState(onMoveItem)
 
     var draggedItemIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingTargetIndex by remember { mutableStateOf<Int?>(null) }
     var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+
+    // Commit draggedItemIndex & offset adjustment atomically once the reordered queue emits
+    LaunchedEffect(queue) {
+        val target = pendingTargetIndex
+        val prev = draggedItemIndex
+        if (target != null && prev != null) {
+            draggingOffsetY -= (target - prev) * measuredItemHeightPx
+            draggedItemIndex = target
+            pendingTargetIndex = null
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -244,10 +259,7 @@ fun QueueBottomSheet(
                 ) {
                     itemsIndexed(
                         items = queue,
-                        key = { index, song ->
-                            val occurrence = queue.take(index).count { it.id == song.id }
-                            "${song.id}_$occurrence"
-                        }
+                        key = { index, _ -> index }
                     ) { index, song ->
                         val isBeingDragged = draggedItemIndex == index
                         val currentIndex by rememberUpdatedState(index)
@@ -255,6 +267,11 @@ fun QueueBottomSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onSizeChanged { size ->
+                                    if (size.height > 0) {
+                                        measuredItemHeightPx = size.height.toFloat() + itemSpacingPx
+                                    }
+                                }
                                 .zIndex(if (isBeingDragged) 10f else 1f)
                                 .graphicsLayer {
                                     translationY = if (isBeingDragged) draggingOffsetY else 0f
@@ -283,33 +300,38 @@ fun QueueBottomSheet(
                                         detectVerticalDragGestures(
                                             onDragStart = {
                                                 draggedItemIndex = currentIndex
+                                                pendingTargetIndex = null
                                                 draggingOffsetY = 0f
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             },
                                             onDragEnd = {
                                                 draggedItemIndex = null
+                                                pendingTargetIndex = null
                                                 draggingOffsetY = 0f
                                             },
                                             onDragCancel = {
                                                 draggedItemIndex = null
+                                                pendingTargetIndex = null
                                                 draggingOffsetY = 0f
                                             },
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 val maxIndex = (currentQueueSize - 1).coerceAtLeast(0)
                                                 val currentDragged = draggedItemIndex ?: return@detectVerticalDragGestures
-                                                val minOffset = if (currentDragged == 0) 0f else -itemHeightPx * 1.5f
-                                                val maxOffset = if (currentDragged >= maxIndex) 0f else itemHeightPx * 1.5f
+                                                val rowHeight = measuredItemHeightPx.coerceAtLeast(1f)
+                                                val minOffset = if (currentDragged == 0) 0f else -rowHeight * 1.5f
+                                                val maxOffset = if (currentDragged >= maxIndex) 0f else rowHeight * 1.5f
                                                 draggingOffsetY = (draggingOffsetY + dragAmount).coerceIn(minOffset, maxOffset)
 
-                                                val deltaIndex = (draggingOffsetY / itemHeightPx).roundToInt()
-                                                if (deltaIndex != 0) {
-                                                    val targetIndex = (currentDragged + deltaIndex).coerceIn(0, maxIndex)
-                                                    if (targetIndex != currentDragged) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        currentOnMoveItem(currentDragged, targetIndex)
-                                                        draggedItemIndex = targetIndex
-                                                        draggingOffsetY -= (targetIndex - currentDragged) * itemHeightPx
+                                                if (pendingTargetIndex == null) {
+                                                    val deltaIndex = (draggingOffsetY / rowHeight).roundToInt()
+                                                    if (deltaIndex != 0) {
+                                                        val targetIndex = (currentDragged + deltaIndex).coerceIn(0, maxIndex)
+                                                        if (targetIndex != currentDragged) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            pendingTargetIndex = targetIndex
+                                                            currentOnMoveItem(currentDragged, targetIndex)
+                                                        }
                                                     }
                                                 }
                                             }

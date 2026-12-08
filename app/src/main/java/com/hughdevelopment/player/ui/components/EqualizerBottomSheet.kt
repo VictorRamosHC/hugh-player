@@ -54,6 +54,7 @@ fun EqualizerBottomSheet(
     bandLevels: List<Int>,
     bassBoostStrength: Int,
     centerFrequencies: List<Int>,
+    bandLevelRange: IntRange = -1500..1500,
     onDismiss: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectPreset: (EqualizerPreset) -> Unit,
@@ -64,13 +65,15 @@ fun EqualizerBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val presetScrollState = rememberScrollState()
 
-    val bandLabels = listOf(
-        "60Hz\nSUB-GRAVE",
-        "230Hz\nGRAVE",
-        "910Hz\nMÉDIO",
-        "3.6kHz\nPRESENÇA",
-        "14kHz\nAGUDO"
-    )
+    val bandCount = when {
+        centerFrequencies.isNotEmpty() -> centerFrequencies.size
+        bandLevels.isNotEmpty() -> bandLevels.size
+        else -> 5
+    }
+    val minRangeMb = bandLevelRange.first.toFloat()
+    val maxRangeMb = bandLevelRange.last.coerceAtLeast(bandLevelRange.first + 100).toFloat()
+    val minDb = bandLevelRange.first / 100
+    val maxDb = bandLevelRange.last / 100
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -101,7 +104,7 @@ fun EqualizerBottomSheet(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "EQUALIZADOR DSP 5-BANDAS",
+                            text = "EQUALIZADOR DSP $bandCount-BANDAS",
                             color = theme.textPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
@@ -176,9 +179,9 @@ fun EqualizerBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 5 Band Controls
+            // Dynamic Band Controls
             Text(
-                text = "CURVA DE FREQUÊNCIA (-15dB A +15dB)",
+                text = "CURVA DE FREQUÊNCIA (${minDb}dB A +${maxDb}dB)",
                 color = theme.primaryAccent,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
@@ -197,10 +200,11 @@ fun EqualizerBottomSheet(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                for (bandIdx in 0 until 5) {
+                for (bandIdx in 0 until bandCount) {
                     val rawLevelMb = bandLevels.getOrElse(bandIdx) { 0 }
+                        .coerceIn(bandLevelRange.first, bandLevelRange.last)
                     val levelDb = rawLevelMb / 100f
-                    val label = bandLabels.getOrElse(bandIdx) { "BANDA ${bandIdx + 1}" }
+                    val label = formatEqBandLabel(centerFrequencies.getOrNull(bandIdx), bandIdx)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -220,7 +224,7 @@ fun EqualizerBottomSheet(
                             onValueChange = { newVal ->
                                 onBandLevelChange(bandIdx, newVal.toInt())
                             },
-                            valueRange = -1500f..1500f,
+                            valueRange = minRangeMb..maxRangeMb,
                             enabled = isEnabled,
                             modifier = Modifier.weight(1f),
                             colors = SliderDefaults.colors(
@@ -294,4 +298,22 @@ fun EqualizerBottomSheet(
             }
         }
     }
+}
+
+private fun formatEqBandLabel(freqHz: Int?, bandIdx: Int): String {
+    if (freqHz == null || freqHz <= 0) return "BANDA ${bandIdx + 1}"
+    val freqStr = if (freqHz >= 1000) {
+        val khz = freqHz / 1000f
+        if (khz % 1f == 0f) "${khz.toInt()}kHz" else "%.1fkHz".format(khz)
+    } else {
+        "${freqHz}Hz"
+    }
+    val role = when {
+        freqHz < 120 -> "SUB-GRAVE"
+        freqHz < 450 -> "GRAVE"
+        freqHz < 1800 -> "MÉDIO"
+        freqHz < 6000 -> "PRESENÇA"
+        else -> "AGUDO"
+    }
+    return "$freqStr\n$role"
 }

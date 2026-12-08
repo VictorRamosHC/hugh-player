@@ -138,9 +138,11 @@ class AudioFadeManager(
                     delay(stepDelay)
                 }
             } finally {
-                player.pause()
-                player.volume = 1.0f
-                onPaused?.invoke()
+                if (isActive) {
+                    player.pause()
+                    player.volume = 1.0f
+                    onPaused?.invoke()
+                }
             }
         }
     }

@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.hughdevelopment.player.data.model.Song
 import com.hughdevelopment.player.ui.components.EqualizerBottomSheet
 import com.hughdevelopment.player.ui.components.ExpandedPlayerSheet
 import com.hughdevelopment.player.ui.components.HiddenSongsBottomSheet
@@ -52,6 +53,7 @@ import com.hughdevelopment.player.ui.theme.LocalVaultTheme
 import com.hughdevelopment.player.ui.viewmodel.AppScreen
 import com.hughdevelopment.player.ui.viewmodel.MusicViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 class MainActivity : ComponentActivity() {
 
@@ -189,7 +191,6 @@ fun MainScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val currentSong by viewModel.currentPlayingSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
-    val currentPositionMs by viewModel.playbackPositionMs.collectAsState()
     val durationMs by viewModel.durationMs.collectAsState()
     val isShuffleEnabled by viewModel.isShuffleEnabled.collectAsState()
     val repeatMode by viewModel.repeatMode.collectAsState()
@@ -200,7 +201,6 @@ fun MainScreen(
     val queue by viewModel.queue.collectAsState()
     val hiddenSongs by viewModel.hiddenSongs.collectAsState()
     val waveformPoints by viewModel.currentWaveformPoints.collectAsState()
-    val fftBands by viewModel.fftBands.collectAsState()
 
     // DSP Equalizer States
     val eqEnabled by viewModel.equalizerEnabled.collectAsState()
@@ -208,6 +208,7 @@ fun MainScreen(
     val eqBands by viewModel.equalizerBandLevels.collectAsState()
     val eqBass by viewModel.bassBoostStrength.collectAsState()
     val eqFreqs by viewModel.equalizerCenterFrequencies.collectAsState()
+    val eqBandRange by viewModel.equalizerBandLevelRange.collectAsState()
 
     // Sheet visibility states
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -240,10 +241,6 @@ fun MainScreen(
             showSplash = false
         }
     }
-
-    val progress = if (durationMs > 0) {
-        (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
 
     Box(
         modifier = Modifier
@@ -325,7 +322,7 @@ fun MainScreen(
                         playlists = playlists,
                         allSongs = sortedSongs,
                         wallpaperAlpha = settings.libraryWallpaperAlpha,
-                        onBack = { viewModel.navigateTo(AppScreen.LIBRARY) },
+                        onBack = { viewModel.navigateBack() },
                         onPlayPlaylist = { playlist ->
                             if (playlist.songs.isNotEmpty()) {
                                 viewModel.playSong(playlist.songs.first(), playlist.songs)
@@ -357,13 +354,13 @@ fun MainScreen(
                         totalTracks = sortedSongs.size,
                         timeDisplayFormat = settings.timeDisplayFormat,
                         onSpeakBriefing = { viewModel.speakHermesDailyBriefing() },
-                        onBack = { viewModel.navigateTo(AppScreen.LIBRARY) }
+                        onBack = { viewModel.navigateBack() }
                     )
                 }
                 AppScreen.SETTINGS -> {
                     SettingsScreen(
                         settings = settings,
-                        onBack = { viewModel.navigateTo(AppScreen.LIBRARY) },
+                        onBack = { viewModel.navigateBack() },
                         onToggleFade = { viewModel.setFadeEnabled(it) },
                         onChangeFadeDuration = { viewModel.setFadeDuration(it) },
                         onChangeLibraryAlpha = { viewModel.setLibraryWallpaperAlpha(it) },
@@ -386,7 +383,7 @@ fun MainScreen(
                         onPlaySong = { song ->
                             viewModel.playSong(song, listOf(song))
                         },
-                        onBack = { viewModel.navigateTo(AppScreen.LIBRARY) }
+                        onBack = { viewModel.navigateBack() }
                     )
                 }
                 AppScreen.THEME_STORE -> {
@@ -440,10 +437,11 @@ fun MainScreen(
                     .align(Alignment.BottomCenter)
             ) {
                 if (currentSong != null) {
-                    MiniPlayerBar(
+                    MiniPlayerBarContainer(
                         currentSong = currentSong!!,
                         isPlaying = isPlaying,
-                        progress = progress,
+                        durationMs = durationMs,
+                        playbackPositionMsFlow = viewModel.playbackPositionMs,
                         onBarClick = { viewModel.setExpandedPlayerOpen(true) },
                         onTogglePlayPause = { viewModel.togglePlayPause() },
                         onSkipNext = { viewModel.skipNext() },
@@ -464,7 +462,7 @@ fun MainScreen(
             ExpandedPlayerSheet(
                 song = currentSong!!,
                 isPlaying = isPlaying,
-                currentPositionMs = currentPositionMs,
+                playbackPositionMsFlow = viewModel.playbackPositionMs,
                 durationMs = durationMs,
                 isShuffleEnabled = isShuffleEnabled,
                 repeatMode = repeatMode,
@@ -485,7 +483,7 @@ fun MainScreen(
                 onOpenQueue = { showQueueSheet = true },
                 onOpenEqualizer = { showEqualizerSheet = true },
                 waveformPoints = waveformPoints,
-                fftMagnitudes = fftBands
+                fftMagnitudesFlow = viewModel.fftBands
             )
         }
 
@@ -511,7 +509,7 @@ fun MainScreen(
             )
         }
 
-        // Interactive 5-Band Hardware DSP Equalizer Sheet (R10)
+        // Interactive Hardware DSP Equalizer Sheet (R10)
         if (showEqualizerSheet) {
             EqualizerBottomSheet(
                 isEnabled = eqEnabled,
@@ -519,6 +517,7 @@ fun MainScreen(
                 bandLevels = eqBands,
                 bassBoostStrength = eqBass,
                 centerFrequencies = eqFreqs,
+                bandLevelRange = eqBandRange,
                 onDismiss = { showEqualizerSheet = false },
                 onToggleEnabled = { viewModel.setEqualizerEnabled(it) },
                 onSelectPreset = { viewModel.setEqualizerPreset(it) },
@@ -549,4 +548,33 @@ fun MainScreen(
             SplashScreenView(onDismiss = { showSplash = false })
         }
     }
+}
+
+@Composable
+private fun MiniPlayerBarContainer(
+    currentSong: Song,
+    isPlaying: Boolean,
+    durationMs: Long,
+    playbackPositionMsFlow: StateFlow<Long>,
+    onBarClick: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val currentPositionMs by playbackPositionMsFlow.collectAsState()
+    val progress = if (durationMs > 0) {
+        (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    MiniPlayerBar(
+        currentSong = currentSong,
+        isPlaying = isPlaying,
+        progress = progress,
+        onBarClick = onBarClick,
+        onTogglePlayPause = onTogglePlayPause,
+        onSkipNext = onSkipNext,
+        onSkipPrevious = onSkipPrevious,
+        onToggleFavorite = onToggleFavorite
+    )
 }

@@ -1,7 +1,7 @@
 # AETHER VAULT // Sovereign Offline Audio 🏛️⚡
 > **Desenvolvido por Hugh Development**  
 > *Fundadores: Victor "Hugh" Ramos (Fundador, CEO & Maestro de Produto) & Atom (Co-fundador & Co-CEO Técnico)*  
-> **Versão Atual:** v2.1.0 (Build 16) — *Pantheon 10 Conceptual Themes, Hardware FFT DSP & Ergonomic Dock*  
+> **Versão Atual:** v2.1.1 (Build 17) — *Hardened Pantheon Edition (Swarm Audited)*  
 > **Identidade Oficial:** *AETHER VAULT // Sovereign Offline Audio*  
 > **Design System:** *Aether Cybersigilism Design System (ACDS v2.5)*
 
@@ -38,7 +38,24 @@ O **Aether Vault** é um reprodutor de áudio local de nível audiófilo com mot
 * **Estética Cybersigilism Neoclássico Ácido:** Fusão arquitetural entre a nobreza escultural greco-romana e a alta voltagem do cyberpunk. Curvas áureas (12-20dp), auras respiratórias em gradiente e vácuo obsidiana profundo.
 * **Loja de Temas (Pantheon Theme Store):** 6 identidades visuais pré-definidas e customização manual profunda (papéis de parede, crossfade sonoro, layouts geométricos e tipografia).
 * **Ingestão Direta do YouTube:** Download nativo e acelerado de faixas com NewPipe Extractor, telemetria em tempo real (MB/s, ETA, %) e overlay de compartilhamento no Android.
-* **Assinatura Criptográfica Permanente:** Compilado e assinado com a keystore oficial permanente `app/keystore/hugh_vault.keystore`, garantindo atualizações in-place perfeitas em smartphones físicos.
+* **Assinatura Criptográfica Externalizada (OWASP MASVS):** Keystore e credenciais mantidas estritamente fora do repositório público via `local.properties` / variáveis de ambiente, garantindo atualizações in-place seguras sem expor segredos no Git.
+
+---
+
+## 🐝 Engenharia Assistida por IA & Modo SWARM (Antigravity)
+
+A evolução e o hardening da **v2.1.1** foram conduzidos com o **Antigravity `/swarm`** — um enxame de agentes autônomos operando em paralelo sobre um quadro de mensagens compartilhado:
+
+1. **Auditoria & Teste de Estresse Paralelos:**
+   - **Backend & Segurança (`backend-auditor`):** Varredura de manifesto IPC, threads do ExoPlayer, DAOs e extrator InnerTube.
+   - **Frontend & Compose (`frontend-auditor`):** Auditoria de recomposições a 120Hz, alocações em `Canvas` e estado do `ViewModel`.
+   - **Stress & Fuzzing (`stress-runner`):** Criação de suíte de estresse (10k+ faixas, concorrência e 5.000+ inputs adversariais no parser `AetherJson`).
+2. **3 Frentes Disjuntas de Correção (Zero Conflitos):**
+   - **Frente 1 — Segurança IPC & Motor de Áudio:** `ECOSYSTEM_BRIDGE` com `protectionLevel="signature"`, verificação de certificado SHA-256 no `HughSecurityManager`, bloqueio de spoofing no `HughConnectReceiver`, despacho ao Main Looper no `HughConnectService`, guarda `if (isActive)` no `AudioFadeManager` e correção de índice/loop no `MusicPlayerController`.
+   - **Frente 2 — Extrator, Downloader, Backup & Banco:** Blindagem do `AetherJson` contra `NumberFormatException` e `StackOverflowError` (`MAX_DEPTH = 512`), ciclo de vida do `DownloadService`, `MediaStore` em `Music/AetherVault`, `VaultBackupManager` com Scoped Storage + `withTransaction`, e batching de queries/writes no `MusicRepository` + `@Transaction` nos DAOs.
+   - **Frente 3 — Compose UI 120 FPS & ViewModel:** Isolamento de `playbackPositionMs`/`fftBands` em composables folhas, `sortedSongs` em `Dispatchers.Default`, `navigateBack()` corrigido, drag-and-drop estável na fila, equalizador dinâmico e cache de objetos gráficos nos temas/visualizadores.
+3. **Verificação & Limpeza GitHub:**
+   - **278 / 278 testes unitários aprovados** (incluindo 21 testes de estresse e fuzzing) + `assembleRelease` verificado (`~7.97 MiB`), e remoção de releases antigas inseguras no GitHub.
 
 ---
 
@@ -109,7 +126,7 @@ Para o relatório completo de todos os lançamentos, consulte o arquivo [CHANGEL
 # 1. Configurar variável do JDK 17
 set JAVA_HOME=C:\Users\victor.hugo\.jdks\jdk-17.0.20.1+1
 
-# 2. Executar suíte de testes unitários (126 testes)
+# 2. Executar suíte de testes unitários (278 testes)
 ./gradlew.bat testDebugUnitTest
 
 # 3. Compilar e assinar o APK de Release oficial

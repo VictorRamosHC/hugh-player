@@ -50,7 +50,8 @@ fun WaveformScrubber(
     currentPositionMs: Long,
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    formatLabel: String = "AUDIO"
 ) {
     val theme = LocalVaultTheme.current
     val effectiveDuration = durationMs.coerceAtLeast(1L)
@@ -185,7 +186,7 @@ fun WaveformScrubber(
             Spacer(modifier = Modifier.weight(1f))
 
             Text(
-                text = "FLAC • 42-BAND WAVEFORM",
+                text = "$formatLabel • 42-BAND WAVEFORM",
                 color = theme.textMuted.copy(alpha = 0.5f),
                 fontSize = 9.sp,
                 fontFamily = FontFamily.Monospace,
